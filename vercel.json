@@ -1,6 +1,10 @@
 {
   "rewrites": [
     {
+      "source": "/shipping-agent",
+      "destination": "/shipping-agent.html"
+    },
+    {
       "source": "/staff-board",
       "destination": "/staff-board.html"
     },
