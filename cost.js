@@ -65,15 +65,23 @@ async function logout(){try{if(session?.access_token)await req('/auth/v1/logout'
 function showApp(){const on=!!session?.access_token;$('authView').classList.toggle('hidden',on);$('appView').classList.toggle('hidden',!on);$('logoutBtn').classList.toggle('hidden',!on);$('userLabel').textContent=user?.email||''}
 
 async function ensureMonth(ym){let rows=await rest('logistics_cost_monthly',`owner_id=eq.${user.id}&month_ym=eq.${ym}&select=*`);if(rows?.length)return rows[0];const[start,end]=monthRange(ym);const body={owner_id:user.id,month_ym:ym,period_start:start,period_end:end,status:'open',origin:'app'};const saved=await rest('logistics_cost_monthly','on_conflict=owner_id%2Cmonth_ym',{method:'POST',headers:{Prefer:'resolution=merge-duplicates,return=representation'},body:JSON.stringify(body)});return saved?.[0]||body}
+async function loadTimee(start,end){
+ const q=`owner_id=eq.${user.id}&work_date=gte.${start}&work_date=lte.${end}&select=work_date,worker_code,paid_minutes,picking_minutes&order=work_date.asc,worker_code.asc`;
+ const [history,manual]=await Promise.all([restAll('logistics_timee_wms_history',q+'&is_active=eq.true'),restAll('logistics_timee_work_time',q)]);
+ const entries=new Map(history.map(r=>[r.work_date+'|'+r.worker_code,r]));
+ for(const row of manual)entries.set(row.work_date+'|'+row.worker_code,row);
+ return [...entries.values()];
+}
 async function loadBundle(ym,{create=false}={}){let monthlyRows=await rest('logistics_cost_monthly',`owner_id=eq.${user.id}&month_ym=eq.${ym}&select=*`);let monthly=monthlyRows?.[0]||null;if(!monthly&&create)monthly=await ensureMonth(ym);const[start,end]=monthly?[monthly.period_start,monthly.period_end]:monthRange(ym);
- const [shipping,pt,td,imports,orderDaily]=await Promise.all([
+ const [shipping,pt,td,imports,orderDaily,timee]=await Promise.all([
   rest('logistics_shipping_monthly',`owner_id=eq.${user.id}&month_ym=eq.${ym}&select=*`).catch(()=>[]),
   rest('logistics_work_time',`owner_id=eq.${user.id}&work_date=gte.${start}&work_date=lte.${end}&select=work_date,picking_minutes,total_picking_minutes,pass_sort_minutes,sorting_minutes,hand_pack_minutes,auto_pack_minutes,stock_move_minutes`).catch(()=>[]),
   rest('oplh_timedesigner_daily',`owner_id=eq.${user.id}&work_date=gte.${start}&work_date=lte.${end}&select=activity_key,activity_label,work_minutes,event_count,worker_key,worker_name,employee_no,staff_id,source_department`).catch(()=>[]),
   rest('logistics_cost_import_batches',`owner_id=eq.${user.id}&month_ym=eq.${ym}&select=id,source,source_filename,source_rows,imported_at,metadata,period_start,period_end&order=imported_at.desc`).catch(()=>[]),
-  rest('logistics_order_daily',`owner_id=eq.${user.id}&work_date=gte.${start}&work_date=lte.${end}&select=work_date,order_count,label_955_achieved,note&order=work_date.asc`).catch(()=>[])
+  rest('logistics_order_daily',`owner_id=eq.${user.id}&work_date=gte.${start}&work_date=lte.${end}&select=work_date,order_count,label_955_achieved,note&order=work_date.asc`).catch(()=>[]),
+  loadTimee(start,end)
  ]);
- return{ym,monthly,shipping:shipping||[],pt:pt||[],td:td||[],imports:imports||[],orderDaily:orderDaily||[],start,end}
+ return{ym,monthly,timee,shipping:shipping||[],pt:pt||[],td:td||[],imports:imports||[],orderDaily:orderDaily||[],start,end}
 }
 async function loadBundleRange(startYm,endYm){
  const months=ymRange(startYm,endYm),[startDate]=monthRange(startYm),[,endDate]=monthRange(endYm);
@@ -85,12 +93,13 @@ async function loadBundleRange(startYm,endYm){
   const[start,end]=monthRange(ym);
   return rest('oplh_timedesigner_daily',`owner_id=eq.${user.id}&work_date=gte.${start}&work_date=lte.${end}&select=work_date,activity_key,activity_label,work_minutes,event_count,worker_key,worker_name,employee_no,staff_id,source_department`).catch(()=>[])
  }));
- const [monthlyRows,shippingRows,ptMonthlyRows,tdMonthlyRows,orderRows]=await Promise.all([
+ const [monthlyRows,shippingRows,ptMonthlyRows,tdMonthlyRows,orderRows,timeeRows]=await Promise.all([
   rest('logistics_cost_monthly',`owner_id=eq.${user.id}&month_ym=gte.${startYm}&month_ym=lte.${endYm}&select=*&order=month_ym.asc`).catch(()=>[]),
   rest('logistics_shipping_monthly',`owner_id=eq.${user.id}&month_ym=gte.${startYm}&month_ym=lte.${endYm}&select=*`).catch(()=>[]),
   ptMonthlyPromise,
   tdMonthlyPromise,
-  rest('logistics_order_daily',`owner_id=eq.${user.id}&work_date=gte.${startDate}&work_date=lte.${endDate}&select=work_date,order_count,label_955_achieved,note`).catch(()=>[])
+  rest('logistics_order_daily',`owner_id=eq.${user.id}&work_date=gte.${startDate}&work_date=lte.${endDate}&select=work_date,order_count,label_955_achieved,note`).catch(()=>[]),
+  loadTimee(startDate,endDate)
  ]);
  const monthlyMap=new Map(),shipMap=new Map(),ptMap=new Map(),tdMap=new Map(),orderMap=new Map();
  const push=(map,key,row)=>{if(!key)return;const a=map.get(key)||[];a.push(row);map.set(key,a)};
@@ -99,7 +108,7 @@ async function loadBundleRange(startYm,endYm){
  for(const rows of ptMonthlyRows||[])for(const r of rows||[])push(ptMap,companyYmFromDate(r.work_date),r);
  for(const rows of tdMonthlyRows||[])for(const r of rows||[])push(tdMap,companyYmFromDate(r.work_date),r);
  for(const r of orderRows||[])push(orderMap,companyYmFromDate(r.work_date),r);
- return months.map(ym=>{const monthly=monthlyMap.get(ym)||null,[start,end]=monthly?[monthly.period_start,monthly.period_end]:monthRange(ym);return{ym,monthly,shipping:shipMap.get(ym)||[],pt:ptMap.get(ym)||[],td:tdMap.get(ym)||[],imports:[],orderDaily:orderMap.get(ym)||[],start,end}})
+ return months.map(ym=>{const monthly=monthlyMap.get(ym)||null,[start,end]=monthly?[monthly.period_start,monthly.period_end]:monthRange(ym);return{ym,monthly,timee:timeeRows.filter(r=>r.work_date>=start&&r.work_date<=end),shipping:shipMap.get(ym)||[],pt:ptMap.get(ym)||[],td:tdMap.get(ym)||[],imports:[],orderDaily:orderMap.get(ym)||[],start,end}})
 }
 function aggregateFiscal(bundles){
  const bs=(bundles||[]).filter(b=>b?.monthly),ms=bs.map(metrics),monthCount=bs.length;
@@ -196,7 +205,9 @@ function metrics(b){const m=b?.monthly||{},ship=b?.shipping||[],tdRows=b?.td||[]
  const empPackMin=empHandPackMin+empAutoPackMin;
  const ptPickMin=ptOrderPickMin+ptTotalPickMin+ptPassMin;
  const ptPackMin=ptHandPackMin+ptAutoPackMin;
- const timeePick=(Number(m.timee_picking_hours)||0)*60,timeePack=(Number(m.timee_packing_hours)||0)*60;
+ const timeeRows=b?.timee||[];
+ const timeePick=timeeRows.length?sum(timeeRows,'picking_minutes'):(Number(m.timee_picking_hours)||0)*60;
+ const timeePack=timeeRows.length?timeeRows.reduce((total,r)=>total+(r.paid_minutes==null?0:Math.max(0,Number(r.paid_minutes)-Number(r.picking_minutes))),0):(Number(m.timee_packing_hours)||0)*60;
  const pickHours=(empPickMin+ptPickMin+timeePick)/60,packHours=(empPackMin+ptPackMin+timeePack)/60,totalHours=pickHours+packHours;
  const pickingKpiHours=pickHours;
  const pickingHourlyRate=shipments&&pickingKpiHours?shipments/pickingKpiHours:null;
@@ -208,7 +219,7 @@ function metrics(b){const m=b?.monthly||{},ship=b?.shipping||[],tdRows=b?.td||[]
  const orderHourlyRate=(m.orders!=null&&orderTotalHours>0)?Number(m.orders)/orderTotalHours:null;
  return{shipments,shipNet,shipPer,ppm,pickHours,packHours,totalHours,oplh,pickingKpiHours,pickingHourlyRate,td,ord,orderTotalHours,orderHourlyRate,
    empPickHours:empPickMin/60,empPackHours:empPackMin/60,ptPickHours:ptPickMin/60,ptPackHours:ptPackMin/60,
-   timeePickHours:Number(m.timee_picking_hours)||0,timeePackHours:Number(m.timee_packing_hours)||0,
+   timeePickHours:timeePick/60,timeePackHours:timeePack/60,
    detail:{
      empOrderPick:empOrderPickMin/60,empPass:empPassMin/60,empTotalPick:empTotalPickMin/60,empCheck:empCheckMin/60,
      empHandPack:empHandPackMin/60,empAutoPack:empAutoPackMin/60,empReceiving:empReceivingMin/60,empStockMove:empStockMoveMin/60,
@@ -736,12 +747,12 @@ function renderDashboard(){const c=metrics(currentBundle),p=metrics(prevBundle),
 }
 function setInput(id,v,percent=false){$(id).value=v==null?'':(percent?Number(v)*100:v)}
 function renderMonthly(){const m=currentBundle.monthly||{},locked=m.status==='confirmed';
- setInput('mOrders',m.orders);setInput('mComplaints',m.complaint_count);setInput('mReceiving',m.receiving_rate,true);setInput('mShippingWork',m.shipping_work_count);setInput('mPickComplaints',m.picking_complaint_count);setInput('mMaterialCost',m.material_cost);setInput('mSilverCost',m.silver_cost);setInput('mTimeeCost',m.timee_cost);setInput('mTimeePick',m.timee_picking_hours);setInput('mTimeePack',m.timee_packing_hours);
+ setInput('mOrders',m.orders);setInput('mComplaints',m.complaint_count);setInput('mReceiving',m.receiving_rate,true);setInput('mShippingWork',m.shipping_work_count);setInput('mPickComplaints',m.picking_complaint_count);setInput('mMaterialCost',m.material_cost);setInput('mSilverCost',m.silver_cost);setInput('mTimeeCost',m.timee_cost);
  ['mOrders','mComplaints','mReceiving','mShippingWork','mPickComplaints','mMaterialCost','mSilverCost','mTimeeCost','mTimeePick','mTimeePack'].forEach(id=>$(id).disabled=locked);
  $('saveMonthlyBtn').disabled=locked;$('legacyNotice').classList.toggle('hidden',m.origin!=='legacy_spreadsheet');$('legacyNotice').textContent=m.origin==='legacy_spreadsheet'?(locked?'旧スプレッドシートから移行した値です。修正する場合は上部の「ロック解除」を押してください。':'旧スプレッドシート由来の月度をロック解除中です。修正後は「月度確定」で再ロックしてください。'):''
 }
 function inputNum(id,divide=1){const v=$(id).value.trim();return v===''?null:Number(v)/divide}
-async function saveMonthly(){const m=currentBundle.monthly;if(m.status==='confirmed')return;const body={owner_id:user.id,month_ym:currentBundle.ym,period_start:currentBundle.start,period_end:currentBundle.end,status:'open',origin:m.origin||'app',orders:inputNum('mOrders'),complaint_count:inputNum('mComplaints'),receiving_rate:inputNum('mReceiving',100),shipping_work_count:inputNum('mShippingWork'),picking_complaint_count:inputNum('mPickComplaints'),material_cost:inputNum('mMaterialCost'),silver_cost:inputNum('mSilverCost'),timee_cost:inputNum('mTimeeCost'),timee_picking_hours:inputNum('mTimeePick'),timee_packing_hours:inputNum('mTimeePack'),updated_at:new Date().toISOString()};
+async function saveMonthly(){const m=currentBundle.monthly;if(m.status==='confirmed')return;const body={owner_id:user.id,month_ym:currentBundle.ym,period_start:currentBundle.start,period_end:currentBundle.end,status:'open',origin:m.origin||'app',orders:inputNum('mOrders'),complaint_count:inputNum('mComplaints'),receiving_rate:inputNum('mReceiving',100),shipping_work_count:inputNum('mShippingWork'),picking_complaint_count:inputNum('mPickComplaints'),material_cost:inputNum('mMaterialCost'),silver_cost:inputNum('mSilverCost'),timee_cost:inputNum('mTimeeCost'),updated_at:new Date().toISOString()};
  try{await rest('logistics_cost_monthly','on_conflict=owner_id%2Cmonth_ym',{method:'POST',headers:{Prefer:'resolution=merge-duplicates,return=minimal'},body:JSON.stringify(body)});$('monthlyMessage').className='message ok';$('monthlyMessage').textContent='保存しました。';await loadAll()}catch(e){$('monthlyMessage').className='message bad';$('monthlyMessage').textContent=e.message}}
 
 async function parseSagawaFile(file){
