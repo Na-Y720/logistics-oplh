@@ -277,7 +277,7 @@ async function parseWmsFile(file,onProgress){
   if(rawActivity==='調整入庫'||rawActivity==='調整出庫')inventoryRecords.push({row:sourceRows+1,work_date:date,activity:rawActivity,values:r});
   if(!map){if(rawActivity)unmapped.set(rawActivity,(unmapped.get(rawActivity)||0)+1);return}
   const workerCode=String(r[ix.code]||'').normalize('NFKC').trim().replace(/\.0$/,'');
-  if(map.key==='picking'&&['800001','800002','800003'].includes(workerCode)){const at=head.indexOf('登録日時');if(at<0)throw Error('タイミー時間抽出に必要な登録日時列がありません');timeeEvents.push({work_date:date,worker_code:workerCode,timestamp:r[at]})}
+  if(map.key==='picking'&&/^800\d{3}$/.test(workerCode)){const at=head.indexOf('登録日時');if(at<0)throw Error('タイミー時間抽出に必要な登録日時列がありません');timeeEvents.push({work_date:date,worker_code:workerCode,timestamp:r[at]})}
   const rawName=String(r[ix.name]||'').normalize('NFKC').trim(),workerName=rawName||'不明',normName=normalizeWorkerName(workerName),workerKey=workerCode||normName||workerName;
   if(!workerKey){unparsedRows++;return}
   const qty=Number(String(r[ix.qty]||'0').replace(/,/g,'')),staffId=(workerCode&&staff.byCode.get(workerCode))||staff.byName.get(normName)||null;
