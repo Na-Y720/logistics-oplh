@@ -1,0 +1,23 @@
+const {PGlite}=require('@electric-sql/pglite'),fs=require('fs');
+module.exports=async function(){const db=new PGlite();const uid='11111111-1111-1111-1111-111111111111';
+await db.exec(`create role anon;create role authenticated;create schema auth;create function auth.uid() returns uuid language sql as 'select ''${uid}''::uuid';
+create table logistics_cost_monthly(owner_id uuid,month_ym text,status text);create table logistics_staff(id uuid,owner_id uuid);
+create table oplh_import_batches(id uuid default gen_random_uuid() primary key,owner_id uuid,source text,source_filename text,period_start date,period_end date,source_rows int,aggregate_rows int);
+create table oplh_wms_daily(owner_id uuid,work_date date,staff_id uuid,worker_key text,worker_code text,worker_name text,activity_key text,activity_label text,action_count int check(action_count>=0),quantity numeric,batch_id uuid);
+create table oplh_timedesigner_daily(owner_id uuid,work_date date,staff_id uuid,worker_key text,employee_no text,worker_name text,source_department text,activity_key text,activity_label text,event_count int,work_minutes numeric,batch_id uuid,check(work_minutes>=0));
+create table logistics_timee_wms_history(owner_id uuid,work_date date,worker_code text,sessions jsonb,picking_minutes int,action_count int,source_filename text,is_active bool,imported_at timestamptz,primary key(owner_id,work_date,worker_code));
+create table inventory_wms_sources(owner_id uuid,month_ym text,period_start date,period_end date,source_filename text,headers jsonb,records jsonb,mapping jsonb,source_rows int,period_rows int,unparsed_rows int,imported_at timestamptz,unique(owner_id,month_ym));
+create table logistics_cost_import_batches(owner_id uuid,month_ym text,source text,source_filename text,source_rows int,period_start date,period_end date,metadata jsonb);
+`);await db.exec(fs.readFileSync(require('path').join(__dirname,'../../daily-import-rpc.sql'),'utf8'));
+// Exercise invoker permissions and per-owner RLS, with a second owner's row.
+await db.exec(`grant usage on schema auth to authenticated;
+grant select,insert,update,delete on all tables in schema public to authenticated;
+alter table logistics_cost_monthly enable row level security; alter table logistics_staff enable row level security;
+alter table oplh_import_batches enable row level security;alter table oplh_wms_daily enable row level security;
+alter table oplh_timedesigner_daily enable row level security;alter table logistics_timee_wms_history enable row level security;
+alter table inventory_wms_sources enable row level security;alter table logistics_cost_import_batches enable row level security;`);
+for(const table of ['logistics_cost_monthly','logistics_staff','oplh_import_batches','oplh_wms_daily','oplh_timedesigner_daily','logistics_timee_wms_history','inventory_wms_sources','logistics_cost_import_batches'])await db.exec(`create policy owner_only on ${table} to authenticated using (owner_id=auth.uid()) with check (owner_id=auth.uid())`);
+await db.query('insert into oplh_timedesigner_daily(owner_id,work_date,worker_key,worker_name,activity_key,activity_label,event_count,work_minutes) values ($1,$2,$3,$4,$5,$6,1,99)',['22222222-2222-2222-2222-222222222222','2026-12-09','other','other','picking','picking']);
+await db.query('insert into logistics_cost_monthly values ($1,$2,$3)',[uid,'2026-12','open']);
+await db.exec('set role authenticated');
+return db;};

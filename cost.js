@@ -245,9 +245,9 @@ function csvLine(line){const out=[];let cur='',quoted=false;for(let i=0;i<line.l
 function normalizeHeader(s){return String(s||'').replace(/^\uFEFF/,'').trim()}
 function normalizeWorkerName(s){return String(s||'').normalize('NFKC').replace(/^[A-Za-z]*\d+[\s　]*/,'').replace(/[\s　]/g,'').trim()}
 function normalizeDateCell(s){const raw=String(s||'').trim().split(/[ T]/)[0].replace(/\./g,'/').replace(/-/g,'/');const p=raw.split('/').map(Number);if(p.length!==3||!p[0]||!p[1]||!p[2])return null;return p[0]+'-'+String(p[1]).padStart(2,'0')+'-'+String(p[2]).padStart(2,'0')}
-async function readShiftJisCsv(file){const buf=await file.arrayBuffer();return new TextDecoder('shift_jis').decode(buf)}
+async function readShiftJisCsv(file){const buf=await file.arrayBuffer();return new TextDecoder('shift_jis',{fatal:true}).decode(buf)}
 async function streamShiftJisLines(file,onLine,onProgress){
- const decoder=new TextDecoder('shift_jis'),chunkSize=4*1024*1024;let offset=0,carry='';
+ const decoder=new TextDecoder('shift_jis',{fatal:true}),chunkSize=4*1024*1024;let offset=0,carry='';
  while(offset<file.size){
   const end=Math.min(file.size,offset+chunkSize),buf=await file.slice(offset,end).arrayBuffer();
   carry+=decoder.decode(buf,{stream:end<file.size});
@@ -261,26 +261,26 @@ async function streamShiftJisLines(file,onLine,onProgress){
 async function parseWmsFile(file,onProgress){
  const[periodStart,periodEnd]=monthRange(currentBundle.ym),staff=await tdStaffMaps(),agg=new Map(),summary={},unmapped=new Map();
  let head=null,ix=null,sourceRows=0,periodRows=0,recognizedRows=0,outsideRows=0,unparsedRows=0;
- const inventoryRecords=[],timeeEvents=[];
+ const inventoryRecords=[],timeeEvents=[],dateValues=[];
  await streamShiftJisLines(file,line=>{
   if(!head){
-   head=csvLine(line).map(normalizeHeader);const find=n=>head.indexOf(n);
+   head=DailyImportPlan.headers(line);const find=n=>head.indexOf(n);
    ix={date:find('業務日付'),activity:find('作業区分'),qty:find('実績数'),code:find('作業者コード'),name:find('作業者名')};
    const missing=Object.entries(ix).filter(([,v])=>v<0).map(([k])=>k);if(missing.length)throw new Error('WMS CSVの必要列が見つかりません: '+missing.join(', '));
    return
   }
-  sourceRows++;const r=csvLine(line),date=normalizeDateCell(r[ix.date]);
+  sourceRows++;const r=DailyImportPlan.csvRow(line,head.length);dateValues.push(r[ix.date]);const date=normalizeDateCell(r[ix.date]);
   if(!date){unparsedRows++;return}
   if(date<periodStart||date>periodEnd){outsideRows++;return}
   periodRows++;
   const rawActivity=String(r[ix.activity]||'').normalize('NFKC').trim(),map=WMS_ACTIVITY_MAP[rawActivity];
-  if(rawActivity==='調整入庫'||rawActivity==='調整出庫')inventoryRecords.push({row:sourceRows+1,work_date:date,activity:rawActivity,values:r});
+  if(rawActivity==='調整入庫'||rawActivity==='調整出庫')inventoryRecords.push({row:date+':'+(sourceRows+1),work_date:date,activity:rawActivity,source_filename:file.name,values:r});
   if(!map){if(rawActivity)unmapped.set(rawActivity,(unmapped.get(rawActivity)||0)+1);return}
   const workerCode=String(r[ix.code]||'').normalize('NFKC').trim().replace(/\.0$/,'');
   if(map.key==='picking'&&/^800\d{3}$/.test(workerCode)){const at=head.indexOf('登録日時');if(at<0)throw Error('タイミー時間抽出に必要な登録日時列がありません');timeeEvents.push({work_date:date,worker_code:workerCode,timestamp:r[at]})}
-  const rawName=String(r[ix.name]||'').normalize('NFKC').trim(),workerName=rawName||'不明',normName=normalizeWorkerName(workerName),workerKey=workerCode||normName||workerName;
+  const rawName=String(r[ix.name]||'').normalize('NFKC').trim();if(!workerCode&&!rawName)throw new Error('WMS CSVの作業者が空です');const workerName=rawName||'不明',normName=normalizeWorkerName(workerName),workerKey=workerCode||normName||workerName;
   if(!workerKey){unparsedRows++;return}
-  const qty=Number(String(r[ix.qty]||'0').replace(/,/g,'')),staffId=(workerCode&&staff.byCode.get(workerCode))||staff.byName.get(normName)||null;
+  const qtyText=String(r[ix.qty]??'').trim().replace(/,/g,'');if(!qtyText||!Number.isFinite(Number(qtyText)))throw new Error('WMS CSVの実績数が不正です');const qty=Number(qtyText),staffId=(workerCode&&staff.byCode.get(workerCode))||staff.byName.get(normName)||null;
   const key=[date,workerKey,map.key].join('|'),x=agg.get(key)||{owner_id:user.id,work_date:date,staff_id:staffId,worker_key:workerKey,worker_code:workerCode||null,worker_name:workerName,activity_key:map.key,activity_label:map.label,action_count:0,quantity:0};
   x.action_count++;if(Number.isFinite(qty))x.quantity+=qty;if(!x.staff_id&&staffId)x.staff_id=staffId;agg.set(key,x);recognizedRows++;
   const s=summary[map.key]||(summary[map.key]={label:map.label,actions:0,quantity:0,aggregate_rows:0});s.actions++;if(Number.isFinite(qty))s.quantity+=qty;
@@ -288,7 +288,7 @@ async function parseWmsFile(file,onProgress){
  const rows=[...agg.values()].map(x=>({...x,quantity:Number((Number(x.quantity)||0).toFixed(3))}));
  for(const r of rows){const s=summary[r.activity_key]||(summary[r.activity_key]={label:r.activity_label,actions:0,quantity:0,aggregate_rows:0});s.aggregate_rows++}
  if(!rows.length)throw new Error(periodStart+'～'+periodEnd+' に取り込めるWMS作業履歴がありません。');
- return{fileName:file.name,fileSize:file.size,periodStart,periodEnd,sourceRows,periodRows,recognizedRows,outsideRows,unparsedRows,rows,summary,timeeHistory:TimeeHistory.build(timeeEvents).map(r=>({...r,source_filename:file.name})),inventoryHeaders:head,inventoryRecords,unmapped:[...unmapped.entries()].map(([activity,count])=>({activity,count})).sort((a,b)=>b.count-a.count)}
+ return{dates:DailyImportPlan.planDates(dateValues,periodStart,periodEnd),fileName:file.name,fileSize:file.size,periodStart,periodEnd,sourceRows,periodRows,recognizedRows,outsideRows,unparsedRows,rows,summary,timeeHistory:TimeeHistory.build(timeeEvents).map(r=>({...r,source_filename:file.name})),inventoryHeaders:head,inventoryRecords,unmapped:[...unmapped.entries()].map(([activity,count])=>({activity,count})).sort((a,b)=>b.count-a.count)}
 }
 function normalizeAutoLine(v){const s=String(v||'').normalize('NFKC').trim();if(/Auto0?1/i.test(s))return'Auto01';if(/Auto0?2/i.test(s))return'Auto02';if(/Hand0?1/i.test(s))return'Hand01';return null}
 function parseAutoDateTime(v){
@@ -350,18 +350,18 @@ async function tdStaffMaps(){const rows=await rest('logistics_staff',`owner_id=e
 async function parseTimeDesignerFile(file){
  const text=await readShiftJisCsv(file),lines=text.replace(/\r/g,'').split('\n').filter(x=>x.trim());
  if(lines.length<2)throw new Error('CSVにデータがありません。');
- const head=csvLine(lines[0]).map(normalizeHeader),find=name=>head.indexOf(name);
+ const head=DailyImportPlan.headers(lines[0]),find=name=>head.indexOf(name);
  const ix={name:find('作業履歴_作業担当者'),dept:find('作業履歴_作業担当者_部署名'),emp:find('作業履歴_作業担当者_従業員番号'),start:find('作業履歴_作業開始日時'),min:find('作業履歴_作業時間(分)'),task:find('タスク_タスク名')};
  const missing=Object.entries(ix).filter(([k,v])=>['name','emp','start','min','task'].includes(k)&&v<0).map(([k])=>k);
  if(missing.length)throw new Error('必要な列が見つかりません: '+missing.join(', '));
  const [periodStart,periodEnd]=monthRange(currentBundle.ym),staff=await tdStaffMaps(),agg=new Map(),unmapped=new Map(),unmatchedStaff=new Set();
- let periodRows=0,mappedSourceRows=0,outsideRows=0;
+ let periodRows=0,mappedSourceRows=0,outsideRows=0;const dateValues=[];
  for(let i=1;i<lines.length;i++){
-  const r=csvLine(lines[i]),date=normalizeDateCell(r[ix.start]);if(!date)continue;
+  const r=DailyImportPlan.csvRow(lines[i],head.length);dateValues.push(r[ix.start]);const date=normalizeDateCell(r[ix.start]);if(!date)continue;
   if(date<periodStart||date>periodEnd){outsideRows++;continue}
   periodRows++;
   const task=String(r[ix.task]||'').trim(),map=TD_ACTIVITY_MAP[task];
-  const mins=Number(String(r[ix.min]||'0').replace(/,/g,''))||0;
+  const minuteText=String(r[ix.min]??'').trim().replace(/,/g,'');if(!minuteText||!Number.isFinite(Number(minuteText))||Number(minuteText)<0)throw new Error('TimeDesigner CSVの作業時間が不正です');const mins=Number(minuteText);
   if(!map){if(task){const x=unmapped.get(task)||{count:0,minutes:0};x.count++;x.minutes+=mins;unmapped.set(task,x)}continue}
   const employeeNo=(String(r[ix.emp]||'').normalize('NFKC').trim().replace(/\.0$/,'')||null);
   const sourceDepartment=ix.dept>=0?(String(r[ix.dept]||'').normalize('NFKC').trim()||null):null;
@@ -374,7 +374,7 @@ async function parseTimeDesignerFile(file){
  }
  const rows=[...agg.values()].map(x=>({...x,work_minutes:Number(x.work_minutes.toFixed(4))}));
  if(!rows.length)throw new Error(`${periodStart}～${periodEnd} に自動振分できるデータがありません。`);
- return{fileName:file.name,periodStart,periodEnd,periodRows,mappedSourceRows,outsideRows,rows,unmapped:[...unmapped.entries()].map(([task,v])=>({task,...v})),unmatchedStaff:[...unmatchedStaff].sort()};
+ return{dates:DailyImportPlan.planDates(dateValues,periodStart,periodEnd),fileName:file.name,periodStart,periodEnd,periodRows,mappedSourceRows,outsideRows,rows,unmapped:[...unmapped.entries()].map(([task,v])=>({task,...v})),unmatchedStaff:[...unmatchedStaff].sort()};
 }
 async function replaceCostImportBatchForMonth(monthYm,source,payload){
  await rest('logistics_cost_import_batches',`owner_id=eq.${user.id}&month_ym=eq.${monthYm}&source=eq.${source}`,{method:'DELETE',headers:{Prefer:'return=minimal'}});
@@ -394,29 +394,18 @@ async function deleteRowsByIds(table,ids){
  }
 }
 async function importTimeDesigner(){
- const m=currentBundle?.monthly||{};if(m.status==='confirmed'){alert('確定済み月には取り込めません。ロック解除後に再度お試しください。');return}
- const file=$('tdImportFile').files?.[0];if(!file){$('tdImportMessage').className='message bad';$('tdImportMessage').textContent='CSVを選択してください。';return}
- const btn=$('tdImportBtn');btn.disabled=true;$('tdImportMessage').className='message';$('tdImportMessage').textContent='CSVを確認しています…';
+ const m=currentBundle?.monthly||{};if(m.status==='confirmed'){$('tdImportMessage').className='message bad';$('tdImportMessage').dataset.importStatus='error';$('tdImportMessage').textContent='確定済み月には取り込めません。ロック解除後に再度お試しください。';return}
+ const file=$('tdImportFile').files?.[0];if(!file){$('tdImportMessage').className='message bad';$('tdImportMessage').dataset.importStatus='error';$('tdImportMessage').textContent='CSVを選択してください。';return}
+ const btn=$('tdImportBtn');let saving=false;btn.disabled=true;$('tdImportMessage').dataset.importStatus='validating';delete $('tdImportMessage').dataset.importDates;$('tdImportMessage').className='message';$('tdImportMessage').textContent='CSVを確認しています…';
  try{
   const parsed=await parseTimeDesignerFile(file);tdLastPreview=parsed;
-  const existing=currentBundle.td?.length||0;
-  if(existing&&!confirm(`${currentBundle.ym}月度にはTimeDesignerデータが既にあります。\n新しいCSVで置き換えますか？`))return;
-  $('tdImportMessage').textContent='DBへ保存しています…';
-  const batchRows=await rest('oplh_import_batches','',{method:'POST',headers:{Prefer:'return=representation'},body:JSON.stringify({owner_id:user.id,source:'timedesigner',source_filename:parsed.fileName,period_start:parsed.periodStart,period_end:parsed.periodEnd,source_rows:parsed.mappedSourceRows,aggregate_rows:parsed.rows.length})});
-  const batchId=batchRows?.[0]?.id;if(!batchId)throw new Error('取込バッチを作成できませんでした。');
-  const now=new Date().toISOString(),rows=parsed.rows.map(r=>({...r,batch_id:batchId,updated_at:now}));
-  for(let i=0;i<rows.length;i+=400){
-   const chunk=rows.slice(i,i+400);
-   await rest('oplh_timedesigner_daily','on_conflict=owner_id%2Cwork_date%2Cworker_key%2Cactivity_key',{method:'POST',headers:{Prefer:'resolution=merge-duplicates,return=minimal'},body:JSON.stringify(chunk)});
-  }
-  const range=`owner_id=eq.${user.id}&work_date=gte.${parsed.periodStart}&work_date=lte.${parsed.periodEnd}`;
-  await rest('oplh_timedesigner_daily',range+'&batch_id=is.null',{method:'DELETE',headers:{Prefer:'return=minimal'}});
-  await rest('oplh_timedesigner_daily',range+`&batch_id=neq.${batchId}`,{method:'DELETE',headers:{Prefer:'return=minimal'}});
-  await rest('oplh_import_batches',`owner_id=eq.${user.id}&source=eq.timedesigner&period_start=eq.${parsed.periodStart}&period_end=eq.${parsed.periodEnd}&id=neq.${batchId}`,{method:'DELETE',headers:{Prefer:'return=minimal'}});
-  await replaceCostImportBatch('timedesigner',{owner_id:user.id,month_ym:currentBundle.ym,source:'timedesigner',source_filename:parsed.fileName,source_rows:parsed.mappedSourceRows,period_start:parsed.periodStart,period_end:parsed.periodEnd,metadata:{aggregate_rows:rows.length,period_rows:parsed.periodRows,outside_rows:parsed.outsideRows,unmapped_tasks:parsed.unmapped,unmatched_staff:parsed.unmatchedStaff,replace_rule:'対象期間を置換。同一ファイル・同一期間の再取込は二重計上しない'}});
-  $('tdImportMessage').className='message ok';$('tdImportMessage').textContent=`取込完了：${parsed.mappedSourceRows.toLocaleString()}行 → ${rows.length.toLocaleString()}集計行`;
+  if(!confirm(`TimeDesigner：対象日 ${parsed.dates.join('、')}\n対象明細 ${parsed.periodRows.toLocaleString()} 行\n\n対象日の全作業を含むCSVであることを確認してください。対象日だけを置き換えます。\n\n取り込みますか？`)){$('tdImportMessage').dataset.importStatus='cancelled';$('tdImportMessage').textContent='取込を中止しました。';return;}
+  $('tdImportMessage').textContent='DBへ保存しています…';$('tdImportMessage').dataset.importStatus='saving';saving=true;
+  await rest('rpc/cost_replace_csv_dates','',{method:'POST',body:JSON.stringify({p_source:'timedesigner',p_month:currentBundle.ym,p_dates:parsed.dates,p_payload:{filename:parsed.fileName,source_rows:parsed.mappedSourceRows,rows:parsed.rows,metadata:{period_rows:parsed.periodRows,outside_rows:parsed.outsideRows,unmapped_tasks:parsed.unmapped,unmatched_staff:parsed.unmatchedStaff}}})});
+  saving=false;const rows=parsed.rows;
+  $('tdImportMessage').dataset.importStatus='success';$('tdImportMessage').dataset.importDates=parsed.dates.join(',');$('tdImportMessage').className='message ok';$('tdImportMessage').textContent=`取込完了：${parsed.dates.join('、')} / ${parsed.mappedSourceRows.toLocaleString()}行 → ${rows.length.toLocaleString()}集計行`;
   await loadAll()
- }catch(e){console.error(e);$('tdImportMessage').className='message bad';$('tdImportMessage').textContent=e.message}
+ }catch(e){console.error(e);$('tdImportMessage').className='message bad';$('tdImportMessage').dataset.importStatus=saving?'unknown':'error';$('tdImportMessage').textContent=saving?'保存結果を確認できません。再読込して取込履歴を確認してください。':e.message}
  finally{btn.disabled=false}
 }
 
@@ -535,39 +524,18 @@ async function importWmsSupplement(){
  finally{btn.disabled=false}
 }
 async function importWms(){
- const m=currentBundle?.monthly||{};if(m.status==='confirmed'){alert('確定済み月には取り込めません。ロック解除後に再度お試しください。');return}
- const file=$('wmsImportFile').files?.[0];if(!file){$('wmsImportMessage').className='message bad';$('wmsImportMessage').textContent='WMS作業履歴CSVを選択してください。';return}
- const btn=$('wmsImportBtn');btn.disabled=true;$('wmsImportMessage').className='message';$('wmsImportMessage').textContent='WMS CSVを確認しています…';
+ const m=currentBundle?.monthly||{};if(m.status==='confirmed'){$('wmsImportMessage').className='message bad';$('wmsImportMessage').dataset.importStatus='error';$('wmsImportMessage').textContent='確定済み月には取り込めません。ロック解除後に再度お試しください。';return}
+ const file=$('wmsImportFile').files?.[0];if(!file){$('wmsImportMessage').className='message bad';$('wmsImportMessage').dataset.importStatus='error';$('wmsImportMessage').textContent='WMS作業履歴CSVを選択してください。';return}
+ const btn=$('wmsImportBtn');let saving=false;btn.disabled=true;$('wmsImportMessage').dataset.importStatus='validating';delete $('wmsImportMessage').dataset.importDates;$('wmsImportMessage').className='message';$('wmsImportMessage').textContent='WMS CSVを確認しています…';
  try{
   const parsed=await parseWmsFile(file,p=>{$('wmsImportMessage').textContent='CSV集計中… '+Math.round(p*100)+'%'});
-  const existing=(currentBundle.imports||[]).find(x=>x.source==='wms');
-  if(existing&&!confirm(currentBundle.ym+'月度にはWMS作業履歴が既にあります。\n新しいCSVで置き換えますか？'))return;
-  $('wmsImportMessage').textContent='DBへ保存しています…';
-  const batchRows=await rest('oplh_import_batches','',{method:'POST',headers:{Prefer:'return=representation'},body:JSON.stringify({owner_id:user.id,source:'wms',source_filename:parsed.fileName,period_start:parsed.periodStart,period_end:parsed.periodEnd,source_rows:parsed.recognizedRows,aggregate_rows:parsed.rows.length})});
-  const batchId=batchRows?.[0]?.id;if(!batchId)throw new Error('WMS取込バッチを作成できませんでした。');
-  await rest('rpc/replace_timee_wms_history','',{method:'POST',body:JSON.stringify({p_start:parsed.periodStart,p_end:parsed.periodEnd,p_rows:parsed.timeeHistory})});
-  const now=new Date().toISOString(),rows=parsed.rows.map(r=>({...r,batch_id:batchId,updated_at:now}));
-  for(let i=0;i<rows.length;i+=400){
-   $('wmsImportMessage').textContent='DBへ保存しています… '+Math.min(i+400,rows.length).toLocaleString()+' / '+rows.length.toLocaleString()+'集計行';
-   const chunk=rows.slice(i,i+400);
-   await rest('oplh_wms_daily','on_conflict=owner_id%2Cwork_date%2Cworker_key%2Cactivity_key',{method:'POST',headers:{Prefer:'resolution=merge-duplicates,return=minimal'},body:JSON.stringify(chunk)});
-  }
-  const range='owner_id=eq.'+user.id+'&work_date=gte.'+parsed.periodStart+'&work_date=lte.'+parsed.periodEnd;
-  const nullRows=await restAll('oplh_wms_daily',range+'&batch_id=is.null&select=id,worker_key');
-  await deleteRowsByIds('oplh_wms_daily',(nullRows||[]).filter(x=>!String(x.worker_key||'').startsWith('BI_SUPPLEMENT:')).map(x=>x.id));
-  await rest('oplh_wms_daily',range+'&batch_id=neq.'+batchId,{method:'DELETE',headers:{Prefer:'return=minimal'}});
-  await pruneWmsSupplementsForPeriod(parsed.periodStart,parsed.periodEnd);
-  await rest('oplh_import_batches','owner_id=eq.'+user.id+'&source=eq.wms&period_start=eq.'+parsed.periodStart+'&period_end=eq.'+parsed.periodEnd+'&id=neq.'+batchId,{method:'DELETE',headers:{Prefer:'return=minimal'}});
-  await replaceCostImportBatch('wms',{owner_id:user.id,month_ym:currentBundle.ym,source:'wms',source_filename:parsed.fileName,source_rows:parsed.recognizedRows,period_start:parsed.periodStart,period_end:parsed.periodEnd,metadata:{file_size_bytes:parsed.fileSize,aggregate_rows:rows.length,period_rows:parsed.periodRows,outside_rows:parsed.outsideRows,unparsed_rows:parsed.unparsedRows,activities:parsed.summary,unmapped_activities:parsed.unmapped,replace_rule:'対象月度を置換。同一ファイル・同一期間の再取込は二重計上しない',storage_rule:'作業分析は日付×作業者×作業区分に集約。棚卸し用の調整入出庫明細は別途保存'}});
-  // Keep a single atomic monthly snapshot of adjustment rows. Reimport replaces it,
-  // preserving distinct identical-looking WMS operations by their source row number.
-  const previousSource=await rest('inventory_wms_sources','owner_id=eq.'+user.id+'&month_ym=eq.'+currentBundle.ym+'&select=headers,mapping');
-  const previous=previousSource?.[0];
-  const mapping=previous&&JSON.stringify(previous.headers)===JSON.stringify(parsed.inventoryHeaders)?previous.mapping:null;
-  await rest('inventory_wms_sources','on_conflict=owner_id%2Cmonth_ym',{method:'POST',headers:{Prefer:'resolution=merge-duplicates,return=minimal'},body:JSON.stringify({owner_id:user.id,month_ym:currentBundle.ym,period_start:parsed.periodStart,period_end:parsed.periodEnd,source_filename:parsed.fileName,headers:parsed.inventoryHeaders,records:parsed.inventoryRecords,mapping,source_rows:parsed.sourceRows,period_rows:parsed.periodRows,unparsed_rows:parsed.unparsedRows,imported_at:new Date().toISOString()})});
-  $('wmsImportMessage').className='message ok';$('wmsImportMessage').textContent='取込完了：'+parsed.recognizedRows.toLocaleString()+'行 → '+rows.length.toLocaleString()+'集計行 / 棚卸し用調整明細 '+parsed.inventoryRecords.length.toLocaleString()+'件';
+  if(!confirm(`WMS：対象業務日 ${parsed.dates.join('、')}\nCSV明細 ${parsed.sourceRows.toLocaleString()} 行\n\nWMS検索件数とCSV明細件数が一致し、対象日の全作業を含むことを確認してください。対象日だけを置き換えます。\n\n取り込みますか？`)){$('wmsImportMessage').dataset.importStatus='cancelled';$('wmsImportMessage').textContent='取込を中止しました。';return;}
+  $('wmsImportMessage').textContent='DBへ保存しています…';$('wmsImportMessage').dataset.importStatus='saving';saving=true;
+  await rest('rpc/cost_replace_csv_dates','',{method:'POST',body:JSON.stringify({p_source:'wms',p_month:currentBundle.ym,p_dates:parsed.dates,p_payload:{filename:parsed.fileName,source_rows:parsed.recognizedRows,inventory_source_rows:parsed.sourceRows,inventory_period_rows:parsed.periodRows,rows:parsed.rows,timee:parsed.timeeHistory,inventory_headers:parsed.inventoryHeaders,inventory_records:parsed.inventoryRecords,metadata:{file_size_bytes:parsed.fileSize,period_rows:parsed.periodRows,outside_rows:parsed.outsideRows,unparsed_rows:parsed.unparsedRows,activities:parsed.summary,unmapped_activities:parsed.unmapped}}})});
+  saving=false;const rows=parsed.rows;
+  $('wmsImportMessage').dataset.importStatus='success';$('wmsImportMessage').dataset.importDates=parsed.dates.join(',');$('wmsImportMessage').className='message ok';$('wmsImportMessage').textContent='取込完了：'+parsed.dates.join('、')+' / '+parsed.recognizedRows.toLocaleString()+'行 → '+rows.length.toLocaleString()+'集計行 / 棚卸し用調整明細 '+parsed.inventoryRecords.length.toLocaleString()+'件';
   await loadAll()
- }catch(e){console.error(e);$('wmsImportMessage').className='message bad';$('wmsImportMessage').textContent=e.message}
+ }catch(e){console.error(e);$('wmsImportMessage').className='message bad';$('wmsImportMessage').dataset.importStatus=saving?'unknown':'error';$('wmsImportMessage').textContent=saving?'保存結果を確認できません。再読込して取込履歴を確認してください。':e.message}
  finally{btn.disabled=false}
 }
 async function importAutoPacking(){
@@ -576,7 +544,7 @@ async function importAutoPacking(){
  const btn=$('autoPackImportBtn');btn.disabled=true;$('autoPackImportMessage').className='message';$('autoPackImportMessage').textContent='CSVを集計しています…';
  try{
   const parsed=await parseAutoPackingFile(file),existing=(currentBundle.imports||[]).find(x=>x.source==='auto_packing');
-  if(existing&&!confirm(currentBundle.ym+'月度には自動梱包機データが既にあります。\n新しいCSVで置き換えますか？'))return;
+  if(existing&&!confirm(currentBundle.ym+'月度には自動梱包機データが既にあります。\nCSVに含まれる日付のみ置き換えますか？')){$('wmsImportMessage').dataset.importStatus='cancelled';$('wmsImportMessage').textContent='取込を中止しました。';return;}
   const a1=parsed.summary.Auto01,a2=parsed.summary.Auto02,body={auto1_lap_seconds:a1.lap_seconds,auto1_count:a1.count,auto2_lap_seconds:a2.lap_seconds,auto2_count:a2.count,updated_at:new Date().toISOString()};
   await rest('logistics_cost_monthly',`owner_id=eq.${user.id}&month_ym=eq.${currentBundle.ym}`,{method:'PATCH',headers:{Prefer:'return=minimal'},body:JSON.stringify(body)});
   await replaceCostImportBatch('auto_packing',{owner_id:user.id,month_ym:currentBundle.ym,source:'auto_packing',source_filename:parsed.fileName,source_rows:parsed.recognizedRows,period_start:parsed.periodStart,period_end:parsed.periodEnd,metadata:{idle_threshold_minutes:15,rule:'同一日・同一ラインで時刻順に並べ、前回スキャンから15分以上空いた区間を休止として除外',summary:parsed.summary,daily:parsed.daily,detected:parsed.detected,outside_rows:parsed.outsideRows,unparsed_rows:parsed.unparsedRows,replace_rule:'同月度の自動梱包機データを置換。同一ファイル再取込は二重計上しない'}});
@@ -608,9 +576,9 @@ function renderImportUndo(){
   <tr>
    <td><b>${esc(IMPORT_UNDO_LABELS[x.source]||x.source)}</b></td>
    <td>${esc(x.source_filename||'—')}</td>
-   <td>${esc(x.period_start||'—')} ～ ${esc(x.period_end||'—')}</td>
+   <td>${esc(Array.isArray(x.metadata?.dates)?x.metadata.dates.join('、'):(x.period_start||'—')+' ～ '+(x.period_end||'—'))}</td>
    <td>${esc(importUndoDate(x.imported_at))}</td>
-   <td><button type="button" class="ghost" data-undo-source="${esc(x.source)}" ${locked?'disabled':''}>取込を取り消す</button></td>
+   <td><button type="button" class="ghost" data-undo-source="${esc(x.source)}" ${locked||x.metadata?.scope==='csv_dates'?'disabled title="日付単位の取消は準備中"':''}>取込を取り消す</button></td>
   </tr>`).join(''):'<tr><td colspan="5">この月度に取り消せるファイル取込はありません。</td></tr>';
 }
 async function deleteImportBatchHistory(item){
@@ -627,6 +595,7 @@ async function matchingOplhBatchIds(source,item){
 async function undoImportedSource(source){
  const item=(currentBundle?.imports||[]).find(x=>x.source===source);
  if(!item)return;
+ if(item.metadata?.scope==='csv_dates'){alert('日付単位の取込取消は準備中です。');return;}
  if(currentBundle?.monthly?.status==='confirmed'){alert('確定済み月は取り消せません。ロック解除後に操作してください。');return}
  const label=IMPORT_UNDO_LABELS[source]||source,file=item.source_filename||'—';
  const extra=source==='wms'?'\n※WMS月次補完は自動復元されません。必要な場合は補完ファイルを再取込してください。':'';

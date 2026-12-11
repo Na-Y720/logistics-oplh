@@ -5,5 +5,9 @@
   },
   "dependencies": {
     "pdf-parse": "1.1.1"
+  },
+  "devDependencies": {
+    "@electric-sql/pglite": "0.6.3",
+    "playwright": "1.62.1"
   }
 }

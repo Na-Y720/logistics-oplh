@@ -211,7 +211,7 @@
       <div class="section-head">
         <div>
           <h3>TimeDesigner</h3>
-          <div class="muted">選択月度（21日～翌20日）の社員作業時間を置き換え保存します。再取込しても二重計上しません。</div>
+          <div class="muted">CSVに含まれる日付の社員作業時間を置き換え保存します。再取込しても二重計上しません。</div>
           <div class="hint">所属判定はTimeDesignerの部署名を優先し、部署名が空欄の人だけ既存の従業員マスタで補完します。</div>
         </div>
       </div>
@@ -224,7 +224,7 @@
       <div class="actions">
         <button id="tdImportBtn" class="primary">CSVを取込</button>
       </div>
-      <div id="tdImportMessage" class="message"></div>
+      <div id="tdImportMessage" class="message" data-import-status="idle" role="status" aria-live="polite"></div>
     </section>
 
     <section class="card">
@@ -232,7 +232,7 @@
         <div>
           <h3>WMS 日次作業履歴</h3>
           <div class="muted">選択月度（21日～翌20日）の作業履歴を、日付×作業者×作業区分まで集約して保存します。</div>
-          <div class="hint">作業分析用の日別集計に加え、棚卸し検証用に調整入庫・調整出庫の元明細を保存します。登録日時・商品コード・ロケーションを含むCSVを使用してください。再取込時は同月度を置換します。</div>
+          <div class="hint">作業分析用の日別集計に加え、棚卸し検証用に調整入庫・調整出庫の元明細を保存します。登録日時・商品コード・ロケーションを含むCSVを使用してください。再取込時はCSVに含まれる日付を置換します。</div>
         </div>
       </div>
       <div id="wmsLockedNotice" class="notice hidden"></div>
@@ -245,7 +245,7 @@
         <button id="wmsImportBtn" class="primary">WMS CSVを取込</button>
         <a class="linkbtn" href="/wms">WMS作業分析を開く</a>
       </div>
-      <div id="wmsImportMessage" class="message"></div>
+      <div id="wmsImportMessage" class="message" data-import-status="idle" role="status" aria-live="polite"></div>
       <div id="wmsImportSummary" class="source-list"></div>
       <div class="tablewrap">
         <table>
@@ -339,7 +339,7 @@
         <div>
           <h3>取込履歴・取り消し</h3>
           <div class="muted">選択中の月度へ取り込んだファイルを確認し、誤った月度への取込を取り消せます。</div>
-          <div class="hint">取り消すと、その月度の対象データを削除して未取込状態へ戻します。確定済み月はロック解除後に操作してください。旧スプレッド移行値は対象外です。</div>
+          <div class="hint">日付単位で取り込んだWMS・TimeDesignerの取消は準備中です。従来の月度取込やその他の種別は月度単位で取り消します。確定済み月はロック解除後に操作してください。旧スプレッド移行値は対象外です。</div>
         </div>
       </div>
       <div id="importUndoLockedNotice" class="notice hidden"></div>
@@ -486,7 +486,8 @@
 <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
 <script src="timee-history-model.js?v=20261207-2"></script>
 <script src="sagawa-sizes.js"></script>
-<script src="cost.js?v=20261207-2"></script>
+<script src="daily-import-plan.js"></script>
+<script src="cost.js?v=20261212-daily-1"></script>
 <script src="cost-size-trends.js"></script>
 </body>
 </html>

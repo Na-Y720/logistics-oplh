@@ -31,7 +31,7 @@ function events(source){
  for(const f of ['timestamp','location','sku','quantity'])if(!m[f]||!source.headers.includes(m[f]))throw Error(source.source_filename+': '+f+' の列を指定してください');
  for(const f of ['warehouse','client'])if(!m[f]&&!clean(m[f+'Literal']))throw Error('拠点・荷主は列または固定コードの指定が必要です');
  return source.records.map(r=>{const get=f=>clean(r.values[source.headers.indexOf(m[f])]);const warehouse=m.warehouse?get('warehouse'):clean(m.warehouseLiteral),client=m.client?get('client'):clean(m.clientLiteral),location=get('location'),sku=get('sku');if(!warehouse||!client||!location||!sku)throw Error(source.source_filename+' '+r.row+'行: 拠点・荷主・ロケ・商品コードが空です');
- const timestamp=stamp(get('timestamp'),m.date?get('date'):r.work_date),quantity=Math.abs(number(get('quantity'))),direction=r.activity==='調整入庫'?1:r.activity==='調整出庫'?-1:0;if(!direction)throw Error('対象外の作業区分です');return{id:source.id+':'+r.row,source:source.source_filename,row:r.row,timestamp,warehouse,client,location,sku,locationKey:key([warehouse,client,location]),key:key([warehouse,client,location,sku]),direction,quantity};});
+ const timestamp=stamp(get('timestamp'),m.date?get('date'):r.work_date),quantity=Math.abs(number(get('quantity'))),direction=r.activity==='調整入庫'?1:r.activity==='調整出庫'?-1:0;if(!direction)throw Error('対象外の作業区分です');return{id:source.id+':'+r.work_date+':'+r.row,source:r.source_filename||source.source_filename,row:r.row,timestamp,warehouse,client,location,sku,locationKey:key([warehouse,client,location]),key:key([warehouse,client,location,sku]),direction,quantity};});
 }
 function analyze(sessions,allEvents,now=new Date().toISOString()){
  const selected=[],stats=[],productMap=new Map(),seen=new Set();

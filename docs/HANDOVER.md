@@ -106,3 +106,7 @@ DBには上記のほか `logistics_monthly_plans`, `logistics_shift_patterns`, `
 ## 2026-12-03 APP-11追加
 
 出荷物流AIエージェントの初期版を追加。既存業務テーブルは読み取り専用。分析履歴・定期設定のみ新設領域に保存。仕様・権限・復旧はSHIPPING_AGENT.md。AI推論は承認未完了のため公開対象外。現行wms.jsの派遣コード切替日は2026-10-07であり、上記の2026-11-07は古い記載。
+
+## 2026-12-11 日付単位取込の検証中変更
+
+作業コピーにWMSとTimeDesignerの日付単位更新を用意。`daily-import-rpc.sql` は未適用、画面も本番未公開。架空CSV・分離DBで検証。WMS月次補完との並行書込と日付単位取消・復元、実Supabase・実CSVは未確認。詳細はCHANGELOGとOPEN_ITEMSを参照。

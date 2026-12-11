@@ -1,0 +1,41 @@
+const {PGlite}=require('@electric-sql/pglite'); const fs=require('fs'); const assert=require('assert/strict');
+(async()=>{const db=new PGlite();const uid='11111111-1111-1111-1111-111111111111';
+await db.exec(`create role anon;create role authenticated;create schema auth;create function auth.uid() returns uuid language sql as 'select ''${uid}''::uuid';
+create table logistics_cost_monthly(owner_id uuid,month_ym text,status text);create table logistics_staff(id uuid,owner_id uuid);
+create table oplh_import_batches(id uuid default gen_random_uuid() primary key,owner_id uuid,source text,source_filename text,period_start date,period_end date,source_rows int,aggregate_rows int);
+create table oplh_wms_daily(owner_id uuid,work_date date,staff_id uuid,worker_key text,worker_code text,worker_name text,activity_key text,activity_label text,action_count int check(action_count>=0),quantity numeric,batch_id uuid);
+create table oplh_timedesigner_daily(owner_id uuid,work_date date,staff_id uuid,worker_key text,employee_no text,worker_name text,source_department text,activity_key text,activity_label text,event_count int,work_minutes numeric,batch_id uuid,check(work_minutes>=0));
+create table logistics_timee_wms_history(owner_id uuid,work_date date,worker_code text,sessions jsonb,picking_minutes int,action_count int,source_filename text,is_active bool,imported_at timestamptz,primary key(owner_id,work_date,worker_code));
+create table inventory_wms_sources(owner_id uuid,month_ym text,period_start date,period_end date,source_filename text,headers jsonb,records jsonb,mapping jsonb,source_rows int,period_rows int,unparsed_rows int,imported_at timestamptz,unique(owner_id,month_ym));
+create table logistics_cost_import_batches(owner_id uuid,month_ym text,source text,source_filename text,source_rows int,period_start date,period_end date,metadata jsonb);
+`);await db.exec(fs.readFileSync(require('path').join(__dirname,'../daily-import-rpc.sql'),'utf8'));
+// Exercise invoker permissions and per-owner RLS, with a second owner's row.
+await db.exec(`grant usage on schema auth to authenticated;
+grant select,insert,update,delete on all tables in schema public to authenticated;
+alter table logistics_cost_monthly enable row level security; alter table logistics_staff enable row level security;
+alter table oplh_import_batches enable row level security;alter table oplh_wms_daily enable row level security;
+alter table oplh_timedesigner_daily enable row level security;alter table logistics_timee_wms_history enable row level security;
+alter table inventory_wms_sources enable row level security;alter table logistics_cost_import_batches enable row level security;`);
+for(const table of ['logistics_cost_monthly','logistics_staff','oplh_import_batches','oplh_wms_daily','oplh_timedesigner_daily','logistics_timee_wms_history','inventory_wms_sources','logistics_cost_import_batches'])await db.exec(`create policy owner_only on ${table} to authenticated using (owner_id=auth.uid()) with check (owner_id=auth.uid())`);
+await db.query('insert into oplh_timedesigner_daily(owner_id,work_date,worker_key,worker_name,activity_key,activity_label,event_count,work_minutes) values ($1,$2,$3,$4,$5,$6,1,99)',['22222222-2222-2222-2222-222222222222','2026-12-09','other','other','picking','picking']);
+await db.query('insert into logistics_cost_monthly values ($1,$2,$3)',[uid,'2026-12','open']);
+await db.exec('set role authenticated');
+let row=(d,n)=>({work_date:d,staff_id:null,worker_key:'1',employee_no:'1',worker_name:'架空',source_department:null,activity_key:'picking',activity_label:'picking',event_count:1,work_minutes:n});
+async function td(d,n){return db.query('select public.cost_replace_csv_dates($1,$2,$3::date[],$4::jsonb)', ['timedesigner','2026-12',[d],JSON.stringify({filename:'test.csv',source_rows:1,rows:[row(d,n)]})])}
+await td('2026-12-08',1);await td('2026-12-09',2);await td('2026-12-09',3);let out=await db.query('select work_date::text,work_minutes from oplh_timedesigner_daily order by work_date');assert.deepEqual(out.rows.map(x=>[x.work_date,+x.work_minutes]),[['2026-12-08',1],['2026-12-09',3]]);
+await assert.rejects(()=>td('2026-12-09',-1));out=await db.query('select work_minutes from oplh_timedesigner_daily where work_date=$1',['2026-12-09']);assert.equal(+out.rows[0].work_minutes,3);
+let wrow=d=>({work_date:d,staff_id:null,worker_key:'a',worker_code:'a',worker_name:'x',activity_key:'pick',activity_label:'pick',action_count:1,quantity:1});
+async function wms(d){return db.query('select public.cost_replace_csv_dates($1,$2,$3::date[],$4::jsonb)',['wms','2026-12',[d],JSON.stringify({filename:'w.csv',source_rows:1,rows:[wrow(d)],timee:[],inventory_headers:['業務日付'],inventory_records:[{work_date:d,activity:'調整出庫',values:[d]}]})])}
+await db.query("insert into oplh_wms_daily(owner_id,work_date,worker_key,worker_code,worker_name,activity_key,activity_label,action_count,quantity) values ($1,'2026-12-20','BI_SUPPLEMENT:a','a','x','pick','pick',9,0)",[uid]);
+await wms('2026-12-08');await wms('2026-12-09');await wms('2026-12-09');out=await db.query('select records from inventory_wms_sources');assert.deepEqual(out.rows[0].records.map(x=>x.work_date).sort(),['2026-12-08','2026-12-09']);await assert.rejects(()=>db.query('select public.cost_replace_csv_dates($1,$2,$3::date[],$4::jsonb)',['wms','2026-12',['2026-12-09'],JSON.stringify({filename:'bad.csv',source_rows:1,rows:[{...wrow('2026-12-09'),action_count:-1}],timee:[],inventory_headers:['業務日付'],inventory_records:[]})]));
+out=await db.query("select action_count from oplh_wms_daily where work_date='2026-12-09' and worker_key='a'");assert.equal(out.rows[0].action_count,1);out=await db.query('select records from inventory_wms_sources');assert.deepEqual(out.rows[0].records.map(x=>x.work_date).sort(),['2026-12-08','2026-12-09']);
+out=await db.query("select work_date::text from oplh_wms_daily where worker_key='BI_SUPPLEMENT:a'");assert.deepEqual(out.rows.map(x=>x.work_date),['2026-12-20']);out=await db.query("select count(*)::int n from oplh_wms_daily where worker_key not like 'BI_SUPPLEMENT:%'");assert.equal(out.rows[0].n,2);
+await assert.rejects(()=>db.query('select public.cost_replace_csv_dates($1,$2,$3::date[],$4::jsonb)',['timedesigner','2026-12',['2026-12-10'],JSON.stringify({filename:'x',source_rows:1,rows:[row('2026-12-09',1)]})]));
+await assert.rejects(()=>db.query('select public.cost_replace_csv_dates($1,$2,$3::date[],$4::jsonb)',['timedesigner','2026-12',['2026-12-21'],JSON.stringify({filename:'x',source_rows:1,rows:[row('2026-12-21',1)]})]));
+await assert.rejects(()=>db.query('select public.cost_replace_csv_dates($1,$2,$3::date[],$4::jsonb)',['timedesigner','2026-12',['2026-12-08','2026-12-10'],JSON.stringify({filename:'x',source_rows:1,rows:[row('2026-12-08',4)]})]));
+out=await db.query('select work_date::text,work_minutes from oplh_timedesigner_daily order by work_date');assert.deepEqual(out.rows.map(x=>[x.work_date,+x.work_minutes]),[['2026-12-08',1],['2026-12-09',3]]);
+await Promise.all([td('2026-12-08',11),td('2026-12-09',12)]);out=await db.query('select work_date::text,work_minutes from oplh_timedesigner_daily order by work_date');assert.deepEqual(out.rows.map(x=>[x.work_date,+x.work_minutes]),[['2026-12-08',11],['2026-12-09',12]]);
+await db.query('update logistics_cost_monthly set status=$1 where owner_id=$2 and month_ym=$3',['confirmed',uid,'2026-12']);
+await assert.rejects(()=>td('2026-12-09',9));out=await db.query('select work_minutes from oplh_timedesigner_daily where work_date=$1',['2026-12-09']);assert.equal(+out.rows[0].work_minutes,12);
+await db.exec('reset role');out=await db.query("select work_minutes from oplh_timedesigner_daily where owner_id='22222222-2222-2222-2222-222222222222'");assert.equal(+out.rows[0].work_minutes,99);
+console.log('PASS: owner RLS, TD/WMS exact dates, repeat, inventory merge, locked month, invalid scope, SQL rollback'); await db.close()})().catch(e=>{console.error(e);process.exit(1)});
