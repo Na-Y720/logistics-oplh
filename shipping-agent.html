@@ -13,7 +13,7 @@
 <section class="panel"><h2>人時・OPLH｜会社月度</h2><div class="table-scroll"><table><thead><tr><th>月度</th><th>期間</th><th>出荷件数</th><th>投入人時</th><th>OPLH</th><th>状態</th></tr></thead><tbody id="monthBody"></tbody></table></div></section>
 <section class="panel"><h2>作業分析</h2><p>WMSは作業回数・商品数量、TimeDesignerは記録人時。対象者・工程の対応が未検証のため、両者を直接割った生産性は表示しません。</p><div class="table-scroll"><table><thead><tr><th>月度 / 工程</th><th>作業回数</th><th>商品数量</th><th>対象日数</th><th>月次補完行</th><th>TD記録人時</th></tr></thead><tbody id="activityBody"></tbody></table></div></section>
 <section class="panel"><h2>根拠付きの確認・改善提案</h2><p>数値ルールから生成した提案です。原因の断定や配置の自動変更は行いません。</p><div id="proposals"></div></section>
-<section class="panel"><h2>AIによる追加調査｜未接続</h2><p>現在稼働しているのは数値ルールによる分析です。AIが調査項目を選んで原因仮説を検証する機能は、接続設定と承認の完了後に利用できます。業務データは外部AIへ送信していません。</p><button id="aiBtn" disabled>AI連携の準備中</button><p id="aiStatus" role="status"></p><pre id="aiReport"></pre></section>
+<section class="panel"><h2>AIによる追加調査</h2><p>出荷件数・作業時間・予測などの集計値を外部AIへ送信します。氏名・従業員ID・メールアドレス・自由記述は送信しません。ボタンを押した場合のみ実行し、定期実行はしません。設定後に利用できます。</p><button id="aiBtn">AIに追加調査を依頼</button><p id="aiStatus" role="status"></p><pre id="aiReport"></pre></section>
 <section class="panel"><h2>参照元・更新状況と判断の限界</h2><div id="sources"></div><ul id="limitations"></ul></section></div>
 </div></main><script src="shipping-agent-core.js"></script><script src="shipping-agent.js"></script></body></html>
 

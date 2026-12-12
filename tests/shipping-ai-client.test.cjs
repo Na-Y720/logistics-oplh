@@ -1,0 +1,3 @@
+const test=require('node:test');const assert=require('node:assert/strict');const {buildRequest,responseText}=require('../lib/shipping-ai-client');
+test('AIリクエストは許可項目のみ、保存無効',()=>{const r=buildRequest({version:'1.0.0',as_of:'2026-12-12',actuals:[{date:'2026-12-11',actual:3,name:'仮名太郎'}]},'test-model');assert.equal(r.store,false);assert(!r.input.includes('仮名太郎'));assert.throws(()=>buildRequest({version:'1.0.0',as_of:'2026-12-12'},''))});
+test('完了したテキストのみ採用',()=>{assert.equal(responseText({status:'completed',output:[{type:'message',content:[{type:'output_text',text:'分析結果'}]}]}),'分析結果');assert.throws(()=>responseText({status:'failed',output:[]}));assert.throws(()=>responseText({status:'completed',output:[]}))});

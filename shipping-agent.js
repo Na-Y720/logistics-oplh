@@ -17,7 +17,7 @@ function today(){return new Intl.DateTimeFormat('sv-SE',{timeZone:'Asia/Tokyo',y
 function show(){const on=!!user;ui('authView').hidden=on;ui('appView').hidden=!on;ui('logoutBtn').hidden=!on;ui('userLabel').textContent=user?.email||'';if(!on){selected=null;runs=[];ui('report').hidden=true;ui('aiReport').textContent='';}}
 function stamp(x){return new Date(x).toLocaleString('ja-JP',{timeZone:'Asia/Tokyo'});}
 function render(r){
- selected=r;ui('aiReport').textContent='';ui('aiStatus').textContent='AI連携は未有効化です';ui('runMeta').textContent=r?stamp(r.created_at)+' JST / '+(r.trigger_kind==='scheduled'?'定期':'手動')+' / 集計版 '+r.version:'';
+ selected=r;ui('aiReport').textContent='';ui('aiStatus').textContent='';ui('runMeta').textContent=r?stamp(r.created_at)+' JST / '+(r.trigger_kind==='scheduled'?'定期':'手動')+' / 集計版 '+r.version:'';
  ui('report').hidden=!r||r.status!=='ready';if(!r)return;
  if(r.status!=='ready'){ui('historyError').textContent='この実行は失敗しました（'+r.error_code+'）。最新データで再実行してください。';return;}
  ui('historyError').textContent='';const s=r.snapshot,a=ShippingAgent.analyze(s),f=a.forecast[0];
@@ -41,6 +41,13 @@ async function action(btn,fn){btn.disabled=true;try{await fn();}catch(e){ui('sta
 ui('loginForm').onsubmit=async e=>{e.preventDefault();await action(ui('loginBtn'),async()=>{ui('authError').textContent='';try{const d=await req('/auth/v1/token?grant_type=password',{method:'POST',skipRefresh:true,body:JSON.stringify({email:ui('email').value.trim(),password:ui('password').value})});saveSession(d);user=d.user;ui('password').value='';show();await load();}catch(err){ui('authError').textContent=err.message;}});};
 ui('logoutBtn').onclick=async()=>{try{await req('/auth/v1/logout',{method:'POST'});}catch{}saveSession(null);user=null;show();};
 ui('runBtn').onclick=()=>action(ui('runBtn'),async()=>{ui('status').className='';ui('status').textContent='データを照合し、分析履歴を保存しています…';const r=await req('/rest/v1/rpc/shipping_agent_run',{method:'POST',body:JSON.stringify({p_date:ui('analysisDate').value})});await load();render(r);ui('historySelect').value=r.id;ui('status').textContent='分析履歴を保存しました。業務データは変更していません。';});
+ui('aiBtn').onclick=()=>action(ui('aiBtn'),async()=>{
+ if(!selected||selected.status!=='ready'){ui('aiStatus').textContent='先に分析履歴を選択してください。';return}
+ if(!confirm('選択した分析の集計値を外部AIへ送信します。氏名やメールアドレスは送信しません。実行しますか？'))return;
+ ui('aiStatus').textContent='AIが集計値を調査しています…';ui('aiReport').textContent='';
+ if(accessTokenNearExpiry())await refreshSession();
+ try{const response=await fetch('/api/shipping-ai',{method:'POST',headers:{'Content-Type':'application/json',Authorization:'Bearer '+session.access_token},body:JSON.stringify({run_id:selected.id})});const result=await response.json();if(!response.ok)throw Error(result.error||'AI調査に失敗しました');ui('aiReport').textContent=result.report;ui('aiStatus').textContent='調査が完了しました。内容は根拠を確認してご利用ください。'}catch(e){ui('aiStatus').textContent=e.message}
+});
 ui('reloadBtn').onclick=()=>action(ui('reloadBtn'),async()=>{await load();ui('status').className='';ui('status').textContent='最新の履歴を読み込みました。';});
 ui('historySelect').onchange=()=>{try{render(runs.find(x=>x.id===ui('historySelect').value));}catch(e){ui('historyError').textContent=e.message;}};
 ui('saveSchedule').onclick=()=>action(ui('saveSchedule'),async()=>{await req('/rest/v1/shipping_agent_settings?on_conflict=owner_id',{method:'POST',headers:{Prefer:'resolution=merge-duplicates'},body:JSON.stringify({owner_id:user.id,enabled:ui('scheduleEnabled').checked,hour_jst:+ui('scheduleHour').value,updated_at:new Date().toISOString()})});ui('scheduleStatus').textContent=ui('scheduleEnabled').checked?'毎日 '+ui('scheduleHour').value+':05（日本時間）に集計します。':'定期実行を停止しました。';});
