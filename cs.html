@@ -115,14 +115,14 @@
         <summary>TimeDesigner CSV取込</summary>
         <div style="margin:12px 0">
           <label>CSVファイル（UTF-8 / Shift-JIS） <input id="tdFile" type="file" accept=".csv,text/csv"></label>
-          <label>時間区分 <select id="tdImportCat"><option value="mail">メール（④～⑦）</option><option value="phone">電話（①～③）</option><option value="returns">返品（⑧）</option><option value="cs">CS対応（電話＋メール＋返品）</option></select></label>
+          <label>時間区分 <select id="tdImportCat"><option value="all" selected>メール・電話・返品（一括）</option><option value="mail">メール（④～⑦）</option><option value="phone">電話（①～③）</option><option value="returns">返品（⑧）</option><option value="cs">CS対応（電話＋メール＋返品）</option></select></label>
         </div>
-        <p class="muted">CSVのタスク名から、選択した時間区分に対応する作業をすべて選んでください。電話・メールを区別できない場合はCS対応を選択し、異なる範囲の時間をメール件数で割らないでください。同一担当者・作業日・時間区分は合計値を上書きします（差分CSVではなくその日の対象作業全明細が必要）。</p>
+        <p class="muted">第10列「プロジェクト_プロジェクト名」が「CS課作業」の明細だけを抽出し、第19列のタスク名からメール・電話・返品を自動選択します。クレーム処理（状況確認・検品・発送準備等）やその他のタスクは一括取込に含めません。秒列を優先して時間を集計します。電話・メールを区別できない場合はCS対応を選択し、異なる範囲の時間をメール件数で割らないでください。同一担当者・作業日・時間区分は合計値を上書きします（差分CSVではなくその日の対象作業全明細が必要）。</p>
         <div id="tdTasks" style="max-height:220px;overflow:auto"></div>
         <button id="tdPreview" type="button" class="ghost" disabled>取込プレビュー</button>
         <div id="tdImportMsg" class="message" role="status" aria-live="polite"></div>
         <p id="tdPreviewText" class="muted"></p>
-        <div class="tablewrap" style="max-height:260px;overflow:auto"><table><thead><tr><th>作業日</th><th>担当者</th><th>時間</th><th>明細数</th></tr></thead><tbody id="tdPreviewRows"></tbody></table></div>
+        <div class="tablewrap" style="max-height:260px;overflow:auto"><table><thead><tr><th>作業日</th><th>担当者</th><th>時間区分</th><th>時間</th><th>明細数</th></tr></thead><tbody id="tdPreviewRows"></tbody></table></div>
         <label id="tdSkipUnknownWrap" hidden style="margin:10px 0"><input id="tdSkipUnknown" type="checkbox" style="width:auto"> 未照合の担当者がCS課の対象外であることを確認しました（除外して保存）</label>
         <button id="tdCommit" type="button" class="primary" disabled>確認して取込</button>
       </details>
@@ -279,6 +279,6 @@
 <script src="cs.js?v=20261116-period-kpis"></script>
 <script src="cs-trends.js?v=20261013-dual-axis"></script>
 <script src="cs-shift.js?v=20261109-clear-auto"></script>
-<script src="cs-timedesigner.js?v=20261215-1"></script>
+<script src="cs-timedesigner.js?v=20261215-2"></script>
 </body>
 </html>
