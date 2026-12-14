@@ -22,13 +22,16 @@ function csvData(s){
   const rows=csvParse(s.replace(/^\uFEFF/,''));if(rows.length<2)throw Error('明細のあるCSVを選択してください');
   const h=rows.shift().map(norm);
   function index(names,optional=false){const hits=h.map((v,i)=>names.includes(v)?i:-1).filter(i=>i>=0);if(hits.length>1)throw Error('列が重複しています: '+names[0]);if(!hits.length&&!optional)throw Error('必要列がありません: '+names[0]);return hits[0]??-1}
-  const p=index(['作業担当者','作業担当者名','担当者','従業員名','氏名'],true);
-  const c=index(['社員番号','社員コード','従業員番号','従業員コード','作業担当者コード'],true);
+  const p=index(['作業履歴_作業担当者','作業担当者','作業担当者名','担当者','従業員名','氏名'],true);
+  const c=index(['作業履歴_作業担当者_従業員番号','社員番号','社員コード','従業員番号','従業員コード','作業担当者コード'],true);
   if(p<0&&c<0)throw Error('作業担当者または社員番号の列がありません');
-  const d=index(['作業開始日時','作業日','作業日付']);
-  const m=index(['作業時間(分)','作業時間（分）','作業時間分']);
-  const t=index(['タスク名','作業名']);
-  return rows.map((r,i)=>{if(r.length!==h.length)throw Error('CSV '+(i+2)+'行目: 列数不一致');return {line:i+2,person:p<0?'':r[p],code:c<0?'':r[c],date:r[d],minutes:r[m],task:r[t].trim(),raw:JSON.stringify(r)}});
+  const d=index(['作業履歴_作業開始日時','作業開始日時','作業日','作業日付']);
+  const m=index(['作業履歴_作業時間(分)','作業時間(分)','作業時間（分）','作業時間分'],true);
+  const sec=index(['作業履歴_作業時間(秒)','作業時間(秒)'],true);
+  if(m<0&&sec<0)throw Error('作業時間（秒または分）の列がありません');
+  const t=index(['タスク_タスク名','タスク名','作業名']);
+  const proj=index(['プロジェクト_プロジェクト名','プロジェクト名']);
+  return rows.map((r,i)=>{if(r.length!==h.length)throw Error('CSV '+(i+2)+'行目: 列数不一致');return {line:i+2,person:p<0?'':r[p],code:c<0?'':r[c],date:r[d],minutes:m<0?'':r[m],seconds:sec<0?null:r[sec],project:r[proj],task:r[t].trim(),raw:JSON.stringify(r)}}).filter(r=>norm(r.project)==='CS課作業');
 }
 function dateValue(v){
   const m=String(v).trim().match(/^(\d{4})[-/](\d{1,2})[-/](\d{1,2})(?:$|[ T])/);
@@ -52,8 +55,8 @@ function makePreview(rows,staff,tasks,cat,owner,file,now){
     if(!s){const k=r.code||r.person||'(空欄)';unmatched.set(k,(unmatched.get(k)||0)+1);continue}
     let date;try{date=dateValue(r.date)}catch(e){throw Error(r.line+'行目: '+e.message)}
     if(date>now.slice(0,10))throw Error(r.line+'行目: 未来の日付です');
-    const raw=String(r.minutes).trim();if(!/^\d+(?:\.\d+)?$/.test(raw))throw Error(r.line+'行目: 作業時間(分)が不正です');
-    const min=Number(raw);if(!Number.isFinite(min)||min>1440)throw Error(r.line+'行目: 作業時間が範囲外です');
+    const raw=String(r.seconds??r.minutes).trim();if(!/^\d+(?:\.\d+)?$/.test(raw))throw Error(r.line+'行目: 作業時間が不正です');
+    const min=Number(raw)/(r.seconds===null||r.seconds===undefined?1:60);if(!Number.isFinite(min)||min>1440)throw Error(r.line+'行目: 作業時間が範囲外です');
     if(seen.has(r.raw))throw Error(r.line+'行目: 同一明細が重複しています');seen.add(r.raw);
     matched++;const key=s.id+'|'+date;
     let a=map.get(key);if(!a){a={owner_id:owner,staff_id:s.id,work_date:date,category:cat,work_minutes:0,task_labels:[...tasks].sort(),source_file:file.slice(0,255),source_rows:0,imported_at:now};map.set(key,a)}
@@ -65,6 +68,8 @@ function makePreview(rows,staff,tasks,cat,owner,file,now){
   if(data.length>5000)throw Error('一度に5,000人日まで取り込めます。CSVを分割してください');
   return {data,unmatched:[...unmatched],matched,selected};
 }
+const standardTasks={mail:'メール(クレームのメール応対時間を含む)',phone:'電話(クレームの電話応対時間を含む)',returns:'返品・交換'};
+function taskCategory(label){return Object.keys(standardTasks).find(k=>norm(label)===standardTasks[k])||null}
 function countFor(r,cat){
   const num=k=>Number(r?.[k])||0;
   const phone=num('phone_customer_count')+num('phone_partner_count')+num('phone_complaint_count');
@@ -85,13 +90,14 @@ function calculate(reports,times,cat){
   for(const r of details){if(!by.has(r.staff_id))by.set(r.staff_id,empty());add(by.get(r.staff_id),r);add(all,r)}
   return {all,by,details};
 }
-if(typeof document==='undefined'){globalThis.csTdTest={csvParse,csvData,dateValue,matchStaff,makePreview,countFor,calculate};return}
+if(typeof document==='undefined'){globalThis.csTdTest={csvParse,csvData,dateValue,matchStaff,makePreview,countFor,calculate,taskCategory};return}
 const $td=id=>document.getElementById(id);
 const message=(id,msg,bad=false)=>{const e=$td(id);e.textContent=msg;e.className='message '+(bad?'bad':'')};
 const fmt=n=>Number(n).toLocaleString('ja-JP',{maximumFractionDigits:2});
 const average=a=>a.pairedCount>0?(a.pairedMinutes/a.pairedCount).toFixed(2)+'分':'—';
 let source=null,preview=null,request=0,reading=0,saving=false;
 function invalidate(){preview=null;$td('tdCommit').disabled=true;$td('tdPreviewText').textContent='';$td('tdPreviewRows').replaceChildren();$td('tdSkipUnknown').checked=false;$td('tdSkipUnknownWrap').hidden=true}
+function autoSelect(){const cat=$td('tdImportCat').value;for(const box of $td('tdTasks').querySelectorAll('input'))box.checked=cat==='all'?!!taskCategory(box.value):taskCategory(box.value)===cat;invalidate()}
 function readTasks(){return new Set([...$td('tdTasks').querySelectorAll('input:checked')].map(x=>x.value))}
 function appendRow(body,values){const tr=document.createElement('tr');for(const v of values){const td=document.createElement('td');td.textContent=v;tr.appendChild(td)}body.appendChild(tr)}
 async function readFile(){
@@ -100,14 +106,14 @@ async function readFile(){
   try{
     if(f.size>25*1024*1024)throw Error('25MB以下のCSVに分割してください');
     const b=await f.arrayBuffer();let str;try{str=new TextDecoder('utf-8',{fatal:true}).decode(b)}catch{str=new TextDecoder('shift_jis',{fatal:true}).decode(b)}
-    const rows=csvData(str);if(token!==reading)return;
+    const rows=csvData(str);if(token!==reading)return;if(!rows.length)throw Error('プロジェクト「CS課作業」の明細がありません');
     const labels=new Map();for(const r of rows)if(r.task)labels.set(r.task,(labels.get(r.task)||0)+1);
     if(!labels.size)throw Error('タスク名がありません');
     source={rows,file:f.name};
     for(const [label,count] of [...labels].sort((a,b)=>a[0].localeCompare(b[0],'ja'))){
       const item=document.createElement('label'),box=document.createElement('input');box.type='checkbox';box.value=label;box.addEventListener('change',invalidate);item.style.display='inline-flex';item.style.alignItems='center';item.style.gap='5px';item.style.margin='4px 12px 4px 0';box.style.width='auto';item.append(box,document.createTextNode(label+' ('+count+'件)'));$td('tdTasks').appendChild(item);
     }
-    $td('tdPreview').disabled=false;message('tdImportMsg','CSV '+rows.length+'明細。対応時間として使うタスクだけ選択してください。');
+    autoSelect();$td('tdPreview').disabled=false;message('tdImportMsg','CS課作業 '+rows.length+'明細を抽出。標準の対応タスクを自動選択しました。');
   }catch(e){if(token===reading)message('tdImportMsg',e.message,true)}
 }
 function showPreview(){
@@ -115,11 +121,18 @@ function showPreview(){
   try{
     if(!source||!user)throw Error('CSVを選択してください');
     const now=new Date().toISOString();
-    preview=makePreview(source.rows,staff,readTasks(),$td('tdImportCat').value,user.id,source.file,localDateISO()+'T'+now.slice(11));
+    const cat=$td('tdImportCat').value,selected=readTasks(),localNow=localDateISO()+'T'+now.slice(11);
+    if(cat==='all'){
+      const parts=[];
+      for(const k of Object.keys(standardTasks)){const chosen=new Set([...selected].filter(t=>taskCategory(t)===k));if(chosen.size)parts.push(makePreview(source.rows,staff,chosen,k,user.id,source.file,localNow))}
+      if(!parts.length)throw Error('標準のメール・電話・返品タスクが選択されていません');
+      const u=new Map();for(const part of parts)for(const [key,v] of part.unmatched)u.set(key,(u.get(key)||0)+v);
+      preview={data:parts.flatMap(p=>p.data).sort((a,b)=>a.work_date.localeCompare(b.work_date)||a.staff_id.localeCompare(b.staff_id)||a.category.localeCompare(b.category)),unmatched:[...u],matched:parts.reduce((n,p)=>n+p.matched,0),selected:parts.reduce((n,p)=>n+p.selected,0)};
+    }else preview=makePreview(source.rows,staff,selected,cat,user.id,source.file,localNow);
     for(const r of preview.data)r.imported_at=now;
     const d=preview.data,unknown=preview.selected-preview.matched,minutes=d.reduce((s,r)=>s+r.work_minutes,0);
     $td('tdPreviewText').textContent=d[0].work_date+' ～ '+d[d.length-1].work_date+'／'+d.length+'人日・'+preview.matched+'明細・'+fmt(minutes/60)+'時間。選択明細のうち未照合 '+unknown+'件。'+(unknown?'未照合: '+preview.unmatched.slice(0,20).map(x=>x[0]+'('+x[1]+')').join('、'):'');
-    for(const r of d.slice(0,100)){appendRow($td('tdPreviewRows'),[r.work_date,staff.find(s=>s.id===r.staff_id)?.name||'不明',fmt(r.work_minutes)+'分',r.source_rows])}
+    for(const r of d.slice(0,100)){appendRow($td('tdPreviewRows'),[r.work_date,staff.find(s=>s.id===r.staff_id)?.name||'不明',cats[r.category],fmt(r.work_minutes)+'分',r.source_rows])}
     $td('tdSkipUnknownWrap').hidden=unknown===0;$td('tdCommit').disabled=unknown>0;
     message('tdImportMsg','プレビュー（先頭100人日）。対象人日・区分の合計時間を置換し、対象外の日付・担当者・区分は変更しません。');
   }catch(e){message('tdImportMsg',e.message,true)}
@@ -131,7 +144,7 @@ async function commit(){
   saving=true;$td('tdCommit').disabled=true;$td('tdPreview').disabled=true;$td('tdFile').disabled=true;$td('tdImportCat').disabled=true;
   try{
     await rest('cs_timedesigner_daily','on_conflict=owner_id%2Cstaff_id%2Cwork_date%2Ccategory',{method:'POST',headers:{Prefer:'resolution=merge-duplicates,return=minimal'},body:JSON.stringify(p.data)});
-    $td('tdViewCat').value=p.data[0].category;invalidate();message('tdImportMsg',p.data.length+'人日を保存しました。現在の集計期間に含まれるデータを表示します。');await load();
+    $td('tdViewCat').value=p.data.some(r=>r.category==='mail')?'mail':p.data[0].category;invalidate();message('tdImportMsg',p.data.length+'人日を保存しました。現在の集計期間に含まれるデータを表示します。');await load();
   }catch(e){message('tdImportMsg','保存失敗: '+e.message,true);if(preview)$td('tdCommit').disabled=preview.unmatched.length>0&&!$td('tdSkipUnknown').checked}
   finally{saving=false;$td('tdPreview').disabled=!source;$td('tdFile').disabled=false;$td('tdImportCat').disabled=false}
 }
@@ -160,7 +173,7 @@ async function load(){
   }catch(e){if(token===request){$td('tdKpis').textContent='—';message('tdViewMsg','集計失敗: '+e.message,true)}}
 }
 $td('tdFile').addEventListener('change',readFile);
-$td('tdImportCat').addEventListener('change',invalidate);
+$td('tdImportCat').addEventListener('change',autoSelect);
 $td('tdPreview').onclick=showPreview;$td('tdCommit').onclick=commit;
 $td('tdSkipUnknown').onchange=()=>{$td('tdCommit').disabled=!preview||!$td('tdSkipUnknown').checked};
 $td('tdViewCat').onchange=load;$td('tdReload').onclick=load;
