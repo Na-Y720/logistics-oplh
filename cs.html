@@ -108,6 +108,35 @@
       <div class="kpi"><span>CS対応率</span><b id="sResponseRate">—</b></div>
     </section>
 
+    <section class="card" aria-labelledby="tdTitle">
+      <div class="section-head"><div><h3 id="tdTitle">TimeDesigner 作業時間・1件あたり対応時間</h3>
+        <div class="muted">TimeDesignerのCSVを従業員マスタ・作業日で照合。日報の対応件数は変更しません。</div></div></div>
+      <details>
+        <summary>TimeDesigner CSV取込</summary>
+        <div style="margin:12px 0">
+          <label>CSVファイル（UTF-8 / Shift-JIS） <input id="tdFile" type="file" accept=".csv,text/csv"></label>
+          <label>時間区分 <select id="tdImportCat"><option value="mail">メール（④～⑦）</option><option value="phone">電話（①～③）</option><option value="returns">返品（⑧）</option><option value="cs">CS対応（電話＋メール＋返品）</option></select></label>
+        </div>
+        <p class="muted">CSVのタスク名から、選択した時間区分に対応する作業をすべて選んでください。電話・メールを区別できない場合はCS対応を選択し、異なる範囲の時間をメール件数で割らないでください。同一担当者・作業日・時間区分は合計値を上書きします（差分CSVではなくその日の対象作業全明細が必要）。</p>
+        <div id="tdTasks" style="max-height:220px;overflow:auto"></div>
+        <button id="tdPreview" type="button" class="ghost" disabled>取込プレビュー</button>
+        <div id="tdImportMsg" class="message" role="status" aria-live="polite"></div>
+        <p id="tdPreviewText" class="muted"></p>
+        <div class="tablewrap" style="max-height:260px;overflow:auto"><table><thead><tr><th>作業日</th><th>担当者</th><th>時間</th><th>明細数</th></tr></thead><tbody id="tdPreviewRows"></tbody></table></div>
+        <label id="tdSkipUnknownWrap" hidden style="margin:10px 0"><input id="tdSkipUnknown" type="checkbox" style="width:auto"> 未照合の担当者がCS課の対象外であることを確認しました（除外して保存）</label>
+        <button id="tdCommit" type="button" class="primary" disabled>確認して取込</button>
+      </details>
+      <hr style="margin:18px 0;border:0;border-top:1px solid #ddd">
+      <div class="section-head"><div><h3>対応時間の集計</h3><div id="tdRange" class="muted"></div></div>
+        <div><label>表示区分 <select id="tdViewCat"><option value="mail">メール（④～⑦）</option><option value="phone">電話（①～③）</option><option value="returns">返品（⑧）</option><option value="cs">CS対応（電話＋メール＋返品）</option></select></label> <button id="tdReload" type="button" class="ghost">再集計</button></div>
+      </div>
+      <p id="tdKpis" style="font-weight:bold" aria-live="polite">—</p>
+      <p id="tdViewMsg" class="message" role="status"></p>
+      <p class="muted">週次・会社月度・暦月は上部の集計期間に連動します。平均＝同じ担当者・日付で照合した作業時間の合計÷対応件数の合計。時間未取込・0分・件数未入力の人日は平均から除外し、件数カバー率を表示します。時間区分は独立し、重複計上防止のため区分同士は合算しません。</p>
+      <div class="tablewrap"><table><thead><tr><th>氏名</th><th>日報件数</th><th>取込時間(h)</th><th>照合件数</th><th>照合時間(h)</th><th>平均/件</th><th>時間未確認(人日)</th><th>件数未確認(人日)</th></tr></thead><tbody id="tdStaffRows"></tbody></table></div>
+      <details style="margin-top:12px"><summary>日別・担当者別照合明細</summary><div class="tablewrap" style="max-height:400px;overflow:auto"><table><thead><tr><th>作業日</th><th>担当者</th><th>対応件数</th><th>作業時間</th><th>平均/件</th><th>状態</th></tr></thead><tbody id="tdDailyRows"></tbody></table></div></details>
+    </section>
+
     <section class="card">
       <div class="section-head">
         <div>
@@ -250,5 +279,6 @@
 <script src="cs.js?v=20261116-period-kpis"></script>
 <script src="cs-trends.js?v=20261013-dual-axis"></script>
 <script src="cs-shift.js?v=20261109-clear-auto"></script>
+<script src="cs-timedesigner.js?v=20261215-1"></script>
 </body>
 </html>
