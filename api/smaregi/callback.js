@@ -3,17 +3,18 @@ const crypto = require('node:crypto');
 const BASE = 'https://asp754.assist-tencho.com/suteteko';
 const CALLBACK = 'https://logistics-oplh.vercel.app/api/smaregi/callback';
 const COOKIE = '__Host-smaregi_setup';
+const FORM_COOKIE = '__Host-smaregi_form';
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const hash = s => crypto.createHash('sha256').update(String(s)).digest();
 const equal = (a,b) => crypto.timingSafeEqual(hash(a),hash(b));
 const sign = (s, key) => crypto.createHmac('sha256',key).update(s).digest('base64url');
-const cookie = (value,age) => COOKIE+'='+value+'; Path=/; Max-Age='+age+'; Secure; HttpOnly; SameSite=Lax';
+const cookie = (value,age,name=COOKIE) => name+'='+value+'; Path=/; Max-Age='+age+'; Secure; HttpOnly; SameSite=Lax';
 function page(res,status,title,body){
   return res.status(status).send('<!doctype html><html lang="ja"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>'+esc(title)+'</title><h1>'+esc(title)+'</h1>'+body+'</html>');
 }
 function fail(res,msg,status=400){return page(res,status,'接続テスト未完了','<p>'+esc(msg)+'</p><p><a href="/api/smaregi/callback">テスト画面に戻る</a></p>');}
-function getCookie(req){
-  return (req.headers.cookie||'').split(';').map(s=>s.trim()).find(s=>s.startsWith(COOKIE+'='))?.slice(COOKIE.length+1)||'';
+function getCookie(req,name=COOKIE){
+  return (req.headers.cookie||'').split(';').map(s=>s.trim()).find(s=>s.startsWith(name+'='))?.slice(name.length+1)||'';
 }
 function config(){
   const {SMAREGI_CLIENT_ID:id,SMAREGI_CLIENT_SECRET:secret,SMAREGI_REDIRECT_URI:redirect,SMAREGI_SETUP_KEY:key}=process.env;
@@ -30,20 +31,29 @@ module.exports=async function(req,res){
   if(!c)return fail(res,'接続テストの環境変数が未設定です。',503);
   const q=req.query||{};
   if(req.method==='POST'){
-    if(req.headers.origin!=='https://logistics-oplh.vercel.app')return fail(res,'不正な送信元です。',403);
+    const origin=req.headers.origin;
+    const site=req.headers['sec-fetch-site'];
+    if((origin&&origin!=='null'&&origin!==new URL(CALLBACK).origin)||(site&&site!=='same-origin'&&site!=='none'))return fail(res,'不正な送信元です。',403);
     const body=typeof req.body==='string'?Object.fromEntries(new URLSearchParams(req.body)):req.body||{};
+    const form=getCookie(req,FORM_COOKIE).split('.');
+    res.setHeader('Set-Cookie',cookie('',0,FORM_COOKIE));
+    if(form.length!==3||!/^[A-Za-z0-9_-]{43}$/.test(form[0])||!/^\d{13}$/.test(form[1])||Number(form[1])<Date.now()||!equal(sign('form:'+form[0]+'.'+form[1],c.key),form[2])||typeof body.form_nonce!=='string'||!equal(body.form_nonce,form[0]))return fail(res,'フォームの有効期限または認証状態を確認してください。テスト画面から再実行してください。',403);
     if(typeof body.setup_key!=='string'||!equal(body.setup_key,c.setup))return fail(res,'セットアップキーが一致しません。',403);
     const sku=typeof body.sku==='string'?body.sku.trim():'';
     if(!sku||sku.length>100||/[\x00-\x1f\x7f]/.test(sku))return fail(res,'SKUコードを確認してください。');
     const state=crypto.randomBytes(32).toString('base64url');
     const data=Buffer.from(JSON.stringify({state,sku,expires:Date.now()+600000})).toString('base64url');
-    res.setHeader('Set-Cookie',cookie(data+'.'+sign(data,c.key),600));
+    res.setHeader('Set-Cookie',[cookie('',0,FORM_COOKIE),cookie(data+'.'+sign(data,c.key),600)]);
     const params=new URLSearchParams({client_id:c.id,redirect_uri:c.redirect,response_type:'code',state});
     return res.redirect(303,BASE+'/api/oauth/authorize.php?'+params);
   }
   if(req.method!=='GET')return fail(res,'GET/POSTのみ対応しています。',405);
   if(q.code===undefined&&q.error===undefined&&q.state===undefined){
-    return page(res,200,'スマレジEC 読み取り専用接続テスト','<p>在庫変更、Chatwork登録、トークン保存は行いません。</p><form method="post" action="/api/smaregi/callback"><p><label>セットアップキー <input type="password" name="setup_key" required autocomplete="off"></label></p><p><label>確認する商品SKUコード <input name="sku" maxlength="100" required></label></p><button type="submit">スマレジECで認証する</button></form>');
+    res.setHeader('Referrer-Policy','same-origin');
+    const nonce=crypto.randomBytes(32).toString('base64url');
+    const form=nonce+'.'+(Date.now()+600000);
+    res.setHeader('Set-Cookie',cookie(form+'.'+sign('form:'+form,c.key),600,FORM_COOKIE));
+    return page(res,200,'スマレジEC 読み取り専用接続テスト','<p>在庫変更、Chatwork登録、トークン保存は行いません。</p><form method="post" action="/api/smaregi/callback"><input type="hidden" name="form_nonce" value="'+esc(nonce)+'"><p><label>セットアップキー <input type="password" name="setup_key" required autocomplete="off"></label></p><p><label>確認する商品SKUコード <input name="sku" maxlength="100" required></label></p><button type="submit">スマレジECで認証する</button></form>');
   }
   const raw=getCookie(req);
   res.setHeader('Set-Cookie',cookie('',0));
