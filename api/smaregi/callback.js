@@ -24,7 +24,7 @@ module.exports=async function(req,res){
   res.setHeader('Cache-Control','no-store, max-age=0');
   res.setHeader('Referrer-Policy','no-referrer');
   res.setHeader('X-Content-Type-Options','nosniff');
-  res.setHeader('Content-Security-Policy',"default-src 'none'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'");
+  res.setHeader('Content-Security-Policy',"default-src 'none'; form-action 'self' https://asp754.assist-tencho.com; base-uri 'none'; frame-ancestors 'none'");
   res.setHeader('Content-Type','text/html; charset=utf-8');
   const c=config();
   if(!c)return fail(res,'接続テストの環境変数が未設定です。',503);
