@@ -1,6 +1,10 @@
 {
   "rewrites": [
     {
+      "source": "/product-report",
+      "destination": "/product-report.html"
+    },
+    {
       "source": "/shipping-agent",
       "destination": "/shipping-agent.html"
     },
@@ -38,6 +42,3 @@
     }
   ]
 }
-
-
-
