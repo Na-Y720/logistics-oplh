@@ -55,7 +55,7 @@ module.exports=async function(req,res){
  if(b.action==='preview'){
   const stamp=day();
   const proof=sign(JSON.stringify([p,stamp,room,buyer]),key);
-  return page(res,200,'送信前確認','<p>送信先：'+esc(names[p.kind])+'／担当者ID：'+esc(buyer)+'／期限：'+esc(stamp)+'（日本時間）</p><pre>'+esc(textBody(p))+'</pre><p>次のボタンで本物のタスクが1件登録されます。テスト用の架空商品は登録しないでください。</p><form method="post" action="'+PATH+'">'+formCookie(res,key)+field('action','send')+field('sku',p.sku)+field('name',p.name)+field('kind',p.kind)+field('reason',p.reason)+field('zero','yes')+field('stamp',stamp)+field('proof',proof)+password()+'<button type="submit">実際にChatworkへ1件登録する</button></form><p><a href="'+PATH+'">中止</a></p>');
+  return page(res,200,'送信前確認','<p>送信先：'+esc(names[p.kind])+'／担当者ID：'+esc(buyer)+'／期限：'+esc(stamp)+'（日本時間）</p><pre>'+esc(textBody(p))+'</pre><p>次のボタンで本物のタスクが1件登録されます。テスト用の架空商品は登録しないでください。</p><form method="post" action="'+PATH+'">'+formCookie(res,key)+field('action','send')+field('sku',p.sku)+field('name',p.name)+field('kind',p.kind)+field('reason',p.reason)+field('zero','yes')+field('stamp',stamp)+field('proof',proof)+password()+'<p>APIで確認できる未完了タスクは最大100件です。上限に達している場合、全件の重複確認はできません。</p><p><label><input type="checkbox" name="manual_duplicate_check" value="yes">Chatworkで対象SKUを検索し、今回の報告が未登録であることを確認しました（100件上限時に必要）</label></p><button type="submit">実際にChatworkへ1件登録する</button></form><p><a href="'+PATH+'">中止</a></p>');
  }
  if(b.action!=='send'||b.stamp!==day()||typeof b.proof!=='string'||!eq(b.proof,sign(JSON.stringify([p,b.stamp,room,buyer]),key)))return fail(res,400,'送信内容または日付が変わりました。最初から確認してください');
  const headers={'X-ChatWorkToken':token,Accept:'application/json'};
@@ -67,7 +67,7 @@ module.exports=async function(req,res){
   const rows=check.status===204?[]:await check.json();
   if(!Array.isArray(rows))return fail(res,502,'既存タスク確認の応答が不正です。送信していません。');
   if(rows.some(x=>String(x.body||'').split(/\r?\n/)[0].trim()===p.sku))return fail(res,409,'同一SKUの未完了タスクが見つかりました。送信していません。');
-  if(rows.length>=100)return fail(res,409,'未完了タスクが100件以上あり、重複確認が不完全です。送信していません。');
+  if(rows.length>=100&&b.manual_duplicate_check!=='yes')return fail(res,409,'APIの取得上限100件に達しました。ChatworkでSKUを検索し、未報告であることを確認してから再実行してください。送信していません。');
   if(b.stamp!==day())return fail(res,409,'日付が変わりました。最初から確認してください。送信していません。');
   stage='send';
   const limit=Math.floor(Date.parse(b.stamp+'T23:59:59+09:00')/1000);
