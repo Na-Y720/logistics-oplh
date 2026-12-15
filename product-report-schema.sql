@@ -59,7 +59,7 @@ revoke all on public.product_report_imports,public.product_report_master from pu
 grant select,insert,update on public.product_report_imports to service_role;
 grant select,insert on public.product_report_master to service_role;
 create function public.product_report_append(p_id uuid,p_owner uuid,p_rows jsonb)
-returns integer language plpgsql security invoker set search_path='' as $
+returns integer language plpgsql security invoker set search_path='' as $$
 declare n integer; expected integer; existing integer;
 begin
  if jsonb_typeof(p_rows) <> 'array' or jsonb_array_length(p_rows) not between 1 and 500 then raise exception 'invalid batch'; end if;
@@ -72,9 +72,9 @@ begin
  from jsonb_to_recordset(p_rows) as r(sku text,name text,horizontal text,vertical text,maker text);
  get diagnostics n=row_count;
  return n;
-end $;
+end $$;
 create function public.product_report_activate(p_id uuid,p_owner uuid)
-returns integer language plpgsql security invoker set search_path='' as $
+returns integer language plpgsql security invoker set search_path='' as $$
 declare expected integer; actual integer;
 begin
  perform pg_advisory_xact_lock(798156132);
@@ -85,7 +85,7 @@ begin
  update public.product_report_imports set status='archived' where status='active';
  update public.product_report_imports set status='active',activated_at=now() where id=p_id;
  return actual;
-end $;
+end $$;
 revoke all on function public.product_report_append(uuid,uuid,jsonb),public.product_report_activate(uuid,uuid) from public,anon,authenticated;
 grant execute on function public.product_report_append(uuid,uuid,jsonb),public.product_report_activate(uuid,uuid) to service_role;
 commit;
