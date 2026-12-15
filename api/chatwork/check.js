@@ -6,7 +6,7 @@ const COOKIE='__Host-chatwork_check';
 const esc=x=>String(x??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const eq=(a,b)=>crypto.timingSafeEqual(crypto.createHash('sha256').update(String(a)).digest(),crypto.createHash('sha256').update(String(b)).digest());
 const sign=(v,key)=>crypto.createHmac('sha256',key).update('chatwork-check:'+v).digest('base64url');
-const cookie=(v,age)=>COOKIE+'='+v+'; Path=/; Secure; HttpOnly; SameSite=Strict; Max-Age='+age;
+const cookie=(v,age)=>COOKIE+'='+v+'; Path=/; Secure; HttpOnly; SameSite=Lax; Max-Age='+age;
 function page(res,status,title,body){return res.status(status).send('<!doctype html><html lang="ja"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>'+esc(title)+'</title><h1>'+esc(title)+'</h1>'+body+'</html>');}
 function fail(res,status,msg){return page(res,status,'Chatwork 接続確認', '<p>'+esc(msg)+'</p><p><a href="'+PATH+'">戻る</a></p>');}
 async function checkRoom(token,room,buyer,label){
@@ -35,7 +35,7 @@ module.exports=async function(req,res){
   if(req.method==='GET'){
     const nonce=crypto.randomBytes(32).toString('base64url'), value=nonce+'.'+(Date.now()+600000);
     res.setHeader('Set-Cookie',cookie(value+'.'+sign(value,key),600));
-    return page(res,200,'Chatwork 読み取り専用接続確認','<p>タスク登録・メッセージ送信は行いません。</p><form action="'+PATH+'" method="post"><input type="hidden" name="nonce" value="'+esc(nonce)+'"><label>セットアップキー <input type="password" name="key" autocomplete="off" required></label><p><button type="submit">接続確認</button></p></form>');
+    return page(res,200,'Chatwork 読み取り専用接続確認','<p>タスク登録・メッセージ送信は行いません。</p><form action="'+PATH+'" method="post"><input type="hidden" name="nonce" value="'+esc(nonce)+'"><label>セットアップキー（VercelのSMAREGI_SETUP_KEYに設定した値） <input type="password" name="key" autocomplete="off" required></label><p><button type="submit">接続確認</button></p></form>');
   }
   if(req.method!=='POST')return fail(res,405,'GET/POSTのみ対応');
   const origin=req.headers.origin, site=req.headers['sec-fetch-site'];
@@ -43,8 +43,12 @@ module.exports=async function(req,res){
   const raw=(req.headers.cookie||'').split(';').map(s=>s.trim()).find(s=>s.startsWith(COOKIE+'='))?.slice(COOKIE.length+1)||'';
   const [nonce,expiry,signature,...extra]=raw.split('.');
   res.setHeader('Set-Cookie',cookie('',0));
-  const body=typeof req.body==='string'?Object.fromEntries(new URLSearchParams(req.body)):req.body||{};
-  if(extra.length||!nonce||!expiry||!signature||!/^\d{13}$/.test(expiry)||Number(expiry)<Date.now()||!eq(sign(nonce+'.'+expiry,key),signature)||typeof body.nonce!=='string'||!eq(body.nonce,nonce)||typeof body.key!=='string'||!eq(body.key,key))return fail(res,403,'キーまたはフォームの有効期限を確認してください');
+  const input=Buffer.isBuffer(req.body)?req.body.toString('utf8'):req.body;
+  const body=typeof input==='string'?Object.fromEntries(new URLSearchParams(input)):input||{};
+  if(!raw)return fail(res,403,'フォームのCookieが送信されていません。通常のブラウザでテスト画面を開き直してください。');
+  if(extra.length||!nonce||!expiry||!signature||!/^\d{13}$/.test(expiry)||Number(expiry)<Date.now()||!eq(sign(nonce+'.'+expiry,key),signature))return fail(res,403,'フォームの有効期限切れ、または認証状態が変わりました。テスト画面を開き直してください。');
+  if(typeof body.nonce!=='string'||!eq(body.nonce,nonce))return fail(res,403,'フォーム送信内容が一致しません。テスト画面を開き直してください。');
+  if(typeof body.key!=='string'||!eq(body.key,key))return fail(res,403,'セットアップキーが一致しません。Vercelに登録した値（パスワード）を入力してください。');
   const results=await Promise.all([checkRoom(token,delay,buyer,'遅延商品連絡用'),checkRoom(token,discontinued,buyer,'廃番商品連絡用')]);
   return page(res,results.every(x=>x.ok)?200:502,results.every(x=>x.ok)?'Chatwork 接続成功':'Chatwork 接続確認未完了','<ul>'+results.map(x=>'<li>'+esc(x.label)+'：'+esc(x.detail)+'</li>').join('')+'</ul><p>投稿・タスク登録は行っていません。</p><p><a href="'+PATH+'">戻る</a></p>');
 };
