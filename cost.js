@@ -1074,8 +1074,8 @@ async function importComplaintOrderMap(){
  try{
   let headers=null,index=null,sourceRows=0;const grouped=new Map();
   await streamShiftJisLines(file,line=>{
-   if(!headers){headers=DailyImportPlan.headers(line);index={date:headers.indexOf('出荷日'),slip:headers.indexOf('出荷伝票No'),order:headers.indexOf('伝票備考7')};if(Object.values(index).some(x=>x<0))throw Error('出荷日・出荷伝票No・伝票備考7が必要です。');return}
-   const row=DailyImportPlan.csvRow(line,headers.length),date=DailyImportPlan.calendarDate(row[index.date]),slip=String(row[index.slip]||'').trim(),order=String(row[index.order]||'').trim();sourceRows++;
+   if(!headers){headers=DailyImportPlan.headers(line);index={date:headers.indexOf('出荷日'),slip:headers.indexOf('出荷伝票No'),order:headers.indexOf('伝票備考7'),alternate:headers.indexOf('伝票備考9')};if([index.date,index.slip,index.order].some(x=>x<0))throw Error('出荷日・出荷伝票No・伝票備考7が必要です。');return}
+   const row=DailyImportPlan.csvRow(line,headers.length),date=DailyImportPlan.calendarDate(row[index.date]),slip=String(row[index.slip]||'').trim(),primaryOrder=String(row[index.order]||'').trim(),alternate=String(index.alternate>=0?row[index.alternate]||'':'').trim(),order=primaryOrder||(/^\d{3}-\d{7}-\d{7}$/.test(alternate)?alternate:'');sourceRows++;
    if(!slip||!order)throw Error('注文番号または出荷伝票Noが空の明細があります。元データをご確認ください。');
    grouped.set(JSON.stringify([date,slip,order]),{ship_date:date,slip_no:slip,ec_order_no:order});
   });
