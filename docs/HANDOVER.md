@@ -110,3 +110,6 @@ DBには上記のほか `logistics_monthly_plans`, `logistics_shift_patterns`, `
 ## 2026-12-11 日付単位取込の検証中変更
 
 作業コピーにWMSとTimeDesignerの日付単位更新を用意。`daily-import-rpc.sql` は未適用、画面も本番未公開。架空CSV・分離DBで検証。WMS月次補完との並行書込と日付単位取消・復元、実Supabase・実CSVは未確認。詳細はCHANGELOGとOPEN_ITEMSを参照。
+
+
+WMS日次取込では `complaint_wms_picking` に伝票・SKU・作業者別の明細を保存する。EC注文番号との対応は別のピッキング照会CSVが必要で未実装。過去の集計データから明細は復元できない。

@@ -261,11 +261,11 @@ async function streamShiftJisLines(file,onLine,onProgress){
 async function parseWmsFile(file,onProgress,monthYm){
  const[periodStart,periodEnd]=monthRange(monthYm),staff=await tdStaffMaps(),agg=new Map(),summary={},unmapped=new Map();
  let head=null,ix=null,sourceRows=0,periodRows=0,recognizedRows=0,outsideRows=0,unparsedRows=0;
- const inventoryRecords=[],timeeEvents=[],dateValues=[];
+ const inventoryRecords=[],timeeEvents=[],dateValues=[],pickingDetails=new Map();
  await streamShiftJisLines(file,line=>{
   if(!head){
    head=DailyImportPlan.headers(line);const find=n=>head.indexOf(n);
-   ix={date:find('業務日付'),activity:find('作業区分'),qty:find('実績数'),code:find('作業者コード'),name:find('作業者名')};
+   ix={date:find('業務日付'),activity:find('作業区分'),qty:find('実績数'),code:find('作業者コード'),name:find('作業者名'),slip:find('伝票No'),line:find('伝票行No'),sku:find('商品コード')};
    const missing=Object.entries(ix).filter(([,v])=>v<0).map(([k])=>k);if(missing.length)throw new Error('WMS CSVの必要列が見つかりません: '+missing.join(', '));
    return
   }
@@ -281,6 +281,7 @@ async function parseWmsFile(file,onProgress,monthYm){
   const rawName=String(r[ix.name]||'').normalize('NFKC').trim();if(!workerCode&&!rawName)throw new Error('WMS CSVの作業者が空です');const workerName=rawName||'不明',normName=normalizeWorkerName(workerName),workerKey=workerCode||normName||workerName;
   if(!workerKey){unparsedRows++;return}
   const qtyText=String(r[ix.qty]??'').trim().replace(/,/g,'');if(!qtyText||!Number.isFinite(Number(qtyText)))throw new Error('WMS CSVの実績数が不正です');const qty=Number(qtyText),staffId=(workerCode&&staff.byCode.get(workerCode))||staff.byName.get(normName)||null;
+  if(map.key==='picking'){const slip=String(r[ix.slip]||'').trim(),line=String(r[ix.line]||'').trim(),sku=String(r[ix.sku]||'').trim();if(slip&&sku){const key=JSON.stringify([date,slip,line,sku,workerCode,rawName]);const item=pickingDetails.get(key)||{work_date:date,slip_no:slip,line_no:line,sku,worker_code:workerCode,worker_name:rawName,action_count:0,quantity:0};item.action_count++;item.quantity+=qty;pickingDetails.set(key,item)}}
   const key=[date,workerKey,map.key].join('|'),x=agg.get(key)||{owner_id:user.id,work_date:date,staff_id:staffId,worker_key:workerKey,worker_code:workerCode||null,worker_name:workerName,activity_key:map.key,activity_label:map.label,action_count:0,quantity:0};
   x.action_count++;if(Number.isFinite(qty))x.quantity+=qty;if(!x.staff_id&&staffId)x.staff_id=staffId;agg.set(key,x);recognizedRows++;
   const s=summary[map.key]||(summary[map.key]={label:map.label,actions:0,quantity:0,aggregate_rows:0});s.actions++;if(Number.isFinite(qty))s.quantity+=qty;
@@ -288,7 +289,7 @@ async function parseWmsFile(file,onProgress,monthYm){
  const rows=[...agg.values()].map(x=>({...x,quantity:Number((Number(x.quantity)||0).toFixed(3))}));
  for(const r of rows){const s=summary[r.activity_key]||(summary[r.activity_key]={label:r.activity_label,actions:0,quantity:0,aggregate_rows:0});s.aggregate_rows++}
  if(!rows.length)throw new Error(periodStart+'～'+periodEnd+' に取り込めるWMS作業履歴がありません。');
- return{dates:DailyImportPlan.planDates(dateValues,periodStart,periodEnd),fileName:file.name,fileSize:file.size,periodStart,periodEnd,sourceRows,periodRows,recognizedRows,outsideRows,unparsedRows,rows,summary,timeeHistory:TimeeHistory.build(timeeEvents).map(r=>({...r,source_filename:file.name})),inventoryHeaders:head,inventoryRecords,unmapped:[...unmapped.entries()].map(([activity,count])=>({activity,count})).sort((a,b)=>b.count-a.count)}
+ return{dates:DailyImportPlan.planDates(dateValues,periodStart,periodEnd),fileName:file.name,fileSize:file.size,periodStart,periodEnd,sourceRows,periodRows,recognizedRows,outsideRows,unparsedRows,rows,summary,timeeHistory:TimeeHistory.build(timeeEvents).map(r=>({...r,source_filename:file.name})),inventoryHeaders:head,inventoryRecords,pickingDetails:[...pickingDetails.values()],unmapped:[...unmapped.entries()].map(([activity,count])=>({activity,count})).sort((a,b)=>b.count-a.count)}
 }
 function normalizeAutoLine(v){const s=String(v||'').normalize('NFKC').trim();if(/Auto0?1/i.test(s))return'Auto01';if(/Auto0?2/i.test(s))return'Auto02';if(/Hand0?1/i.test(s))return'Hand01';return null}
 function parseAutoDateTime(v){
@@ -539,7 +540,7 @@ async function importWms(){
   for(const month of [...months].sort()){
    msg.textContent=month+'月度を集計しています…';
    const p=await parseWmsFile(file,null,month);
-   imports.push({month,dates:p.dates,payload:{filename:p.fileName,source_rows:p.recognizedRows,inventory_source_rows:p.periodRows,inventory_period_rows:p.periodRows,rows:p.rows,timee:p.timeeHistory,inventory_headers:p.inventoryHeaders,inventory_records:p.inventoryRecords,metadata:{file_size_bytes:p.fileSize,period_rows:p.periodRows,outside_rows:0,unparsed_rows:p.unparsedRows,activities:p.summary,unmapped_activities:p.unmapped}}});
+   imports.push({month,dates:p.dates,payload:{filename:p.fileName,source_rows:p.recognizedRows,inventory_source_rows:p.periodRows,inventory_period_rows:p.periodRows,rows:p.rows,timee:p.timeeHistory,inventory_headers:p.inventoryHeaders,inventory_records:p.inventoryRecords,picking_details:p.pickingDetails,metadata:{file_size_bytes:p.fileSize,period_rows:p.periodRows,outside_rows:0,unparsed_rows:p.unparsedRows,activities:p.summary,unmapped_activities:p.unmapped}}});
   }
   const dates=imports.flatMap(x=>x.dates);
   if(!confirm('WMS対象月度：'+imports.map(x=>x.month).join('、')+'\n対象業務日：'+dates.join('、')+'\n\n対象日の全作業を含むCSVであることを確認してください。対象日のデータを更新します。')){msg.dataset.importStatus='cancelled';msg.textContent='取込を中止しました。';return}
