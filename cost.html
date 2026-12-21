@@ -256,6 +256,14 @@
     </section>
 
     <section class="card">
+      <h3>注文番号・出荷伝票の対応</h3>
+      <p class="hint">WMSピッキング照会CSVの出荷日・出荷伝票No・伝票備考7を使い、クレーム照合用に保存します。含まれる各出荷日の全明細を選択してください。</p>
+      <label>ピッキング照会CSV <input id="complaintMapFile" type="file" accept=".csv,text/csv"></label>
+      <button id="complaintMapBtn" class="primary">対応データを取り込む</button>
+      <div id="complaintMapMessage" class="message" role="status" data-import-status="idle"></div>
+    </section>
+
+    <section class="card">
       <div class="section-head">
         <div>
           <h3>WMS 月次補完</h3>
@@ -487,7 +495,7 @@
 <script src="timee-history-model.js?v=20261207-2"></script>
 <script src="sagawa-sizes.js"></script>
 <script src="daily-import-plan.js"></script>
-<script src="cost.js?v=20261222-picking-details"></script>
+<script src="cost.js?v=20261222-order-map"></script>
 <script src="cost-size-trends.js"></script>
 </body>
 </html>

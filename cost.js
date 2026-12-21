@@ -1065,3 +1065,26 @@ window.addEventListener('online',()=>{if(session?.refresh_token)refreshSession()
 document.addEventListener('visibilitychange',()=>{if(!document.hidden&&session?.refresh_token&&accessTokenNearExpiry())refreshSession()});
 restoreLogin();
 
+
+async function importComplaintOrderMap(){
+ const input=$('complaintMapFile'),message=$('complaintMapMessage'),button=$('complaintMapBtn'),file=input.files?.[0];
+ if(!file){message.dataset.importStatus='error';message.textContent='ピッキング照会CSVを選択してください。';return}
+ button.disabled=true;message.dataset.importStatus='validating';message.textContent='CSVを確認しています…';
+ let saving=false;
+ try{
+  let headers=null,index=null,sourceRows=0;const grouped=new Map();
+  await streamShiftJisLines(file,line=>{
+   if(!headers){headers=DailyImportPlan.headers(line);index={date:headers.indexOf('出荷日'),slip:headers.indexOf('出荷伝票No'),order:headers.indexOf('伝票備考7')};if(Object.values(index).some(x=>x<0))throw Error('出荷日・出荷伝票No・伝票備考7が必要です。');return}
+   const row=DailyImportPlan.csvRow(line,headers.length),date=DailyImportPlan.calendarDate(row[index.date]),slip=String(row[index.slip]||'').trim(),order=String(row[index.order]||'').trim();sourceRows++;
+   if(!slip||!order)throw Error('注文番号または出荷伝票Noが空の明細があります。元データをご確認ください。');
+   grouped.set(JSON.stringify([date,slip,order]),{ship_date:date,slip_no:slip,ec_order_no:order});
+  });
+  const rows=[...grouped.values()],dates=[...new Set(rows.map(r=>r.ship_date))].sort();if(!rows.length)throw Error('CSVに明細がありません。');
+  if(!confirm('対象出荷日：'+dates.join('、')+'\n'+sourceRows.toLocaleString()+'明細 / '+rows.length.toLocaleString()+'組\n\n各日の全明細を含むことを確認してください。対象日の対応データを更新します。')){message.dataset.importStatus='cancelled';message.textContent='取込を中止しました。';return}
+  message.dataset.importStatus='saving';message.textContent='保存しています…';saving=true;
+  await rest('rpc/complaint_replace_order_slips','',{method:'POST',body:JSON.stringify({p_dates:dates,p_rows:rows})});
+  saving=false;message.dataset.importStatus='success';message.className='message ok';message.textContent='取込完了：'+dates.join('、')+' / '+rows.length.toLocaleString()+'組';
+ }catch(e){message.dataset.importStatus=saving?'unknown':'error';message.className='message bad';message.textContent=saving?'保存結果を確認できません。取込状況を確認してください。':e.message}
+ finally{button.disabled=false}
+}
+$('complaintMapBtn').onclick=importComplaintOrderMap;
