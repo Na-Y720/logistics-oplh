@@ -113,3 +113,6 @@ DBには上記のほか `logistics_monthly_plans`, `logistics_shift_patterns`, `
 
 
 WMS日次取込では `complaint_wms_picking` に伝票・SKU・作業者別の明細を保存する。EC注文番号との対応は別のピッキング照会CSVが必要で未実装。過去の集計データから明細は復元できない。
+
+
+クレーム照合は注文CSVのひとことメモと `complaint_order_slips`・`complaint_wms_picking` を利用。結果は保存操作により `complaint_match_history` に報告日基準の月度で保存。顧客の氏名・住所・電話・メモ本文は履歴に保持しない。保存済み作業履歴が未登録なら不一致と表示する。
