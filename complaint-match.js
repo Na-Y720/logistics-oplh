@@ -54,6 +54,18 @@ $('save').onclick=async()=>{
 };
 async function showHistory(){
  const ym=$('historyMonth').value,msg=$('historyMessage');if(!ym){msg.textContent='月度を選択してください。';return}
- msg.textContent='読み込み中…';try{let rows=[],offset=0;for(;;){let params=new URLSearchParams({select:'report_date,order_id,sku,department,status,slips,workers',month_ym:'eq.'+ym,order:'report_date.desc,event_key.asc',limit:'1000',offset:String(offset)});const part=await request('complaint_match_history?'+params);rows.push(...part);if(part.length<1000)break;offset+=part.length}render(rows,'historyRows',false);msg.textContent=rows.length+'件'}catch(e){msg.textContent='読み込めません：'+e.message}}
+ msg.textContent='読み込み中…';try{
+  let rows=[],offset=0;for(;;){const params=new URLSearchParams({select:'event_key,report_date,order_id,sku,department,status,slips,workers',month_ym:'eq.'+ym,order:'report_date.desc,event_key.asc',limit:'1000',offset:String(offset)});const part=await request('complaint_match_history?'+params);rows.push(...part);if(part.length<1000)break;offset+=part.length}
+  const notes=new Map();
+  for(let n=0;n<rows.length;n+=50){const keys=rows.slice(n,n+50).map(r=>r.event_key);const params=new URLSearchParams({select:'event_key,note',event_key:inFilter(keys),limit:'1000'});for(const x of await request('complaint_match_notes?'+params))notes.set(x.event_key,x.note)}
+  $('historyRows').innerHTML=rows.map(r=>'<tr><td>'+esc(r.report_date)+'<br>'+esc(r.order_id)+'</td><td>'+esc(r.sku)+'<br>'+esc(r.department)+'</td><td>'+esc(r.slips.join('、')||'—')+'</td><td>'+esc(r.workers.join('、')||'—')+'</td><td class="status">'+esc(r.status)+'</td><td><textarea class="history-note" maxlength="4000" rows="3" aria-label="補足 '+esc(r.order_id)+'">'+esc(notes.get(r.event_key)||'')+'</textarea><button type="button" class="save-note" data-key="'+esc(r.event_key)+'">保存</button><span class="note-status" role="status"></span></td></tr>').join('')||'<tr><td colspan="6">対象データはありません。</td></tr>';
+  msg.textContent=rows.length+'件';
+ }catch(e){msg.textContent='読み込めません：'+e.message}
+}
+$('historyRows').addEventListener('click',async e=>{
+ const button=e.target.closest('.save-note');if(!button)return;
+ const cell=button.closest('td'),field=cell.querySelector('textarea'),status=cell.querySelector('.note-status'),note=field.value;button.disabled=true;status.textContent='保存中…';
+ try{session=loadSession();if(!session?.user?.id)throw Error('ログインが必要です。');await request('complaint_match_notes?on_conflict=owner_id%2Cevent_key',{method:'POST',headers:{Prefer:'resolution=merge-duplicates,return=minimal'},body:JSON.stringify({owner_id:session.user.id,event_key:button.dataset.key,note,updated_at:new Date().toISOString()})});status.textContent=field.value===note?'保存しました':'保存後に変更されています。もう一度保存してください。'}catch(err){status.textContent='保存できません：'+err.message}finally{button.disabled=false}
+});
 $('loadHistory').onclick=showHistory;
 const today=new Date(),month=new Date(today.getFullYear(),today.getMonth()+(today.getDate()>=21?1:0),1);$('historyMonth').value=month.getFullYear()+'-'+String(month.getMonth()+1).padStart(2,'0');
