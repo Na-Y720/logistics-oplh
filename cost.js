@@ -208,7 +208,7 @@ function metrics(b){const m=b?.monthly||{},ship=b?.shipping||[],tdRows=b?.td||[]
  const timeeRows=b?.timee||[];
  const timeePick=timeeRows.length?sum(timeeRows,'picking_minutes'):(Number(m.timee_picking_hours)||0)*60;
  const timeePack=timeeRows.length?timeeRows.reduce((total,r)=>total+(r.paid_minutes==null?0:Math.max(0,Number(r.paid_minutes)-Number(r.picking_minutes))),0):(Number(m.timee_packing_hours)||0)*60;
- const pickHours=(empPickMin+ptPickMin+timeePick)/60,packHours=(empPackMin+ptPackMin+timeePack)/60,totalHours=pickHours+packHours;
+ const pickHours=(empPickMin+ptPickMin+timeePick)/60,packHours=(empPackMin+ptPackMin+timeePack)/60,totalHours=pickHours+packHours+ptSortingMin/60;
  const pickingKpiHours=pickHours;
  const pickingHourlyRate=shipments&&pickingKpiHours?shipments/pickingKpiHours:null;
  let oplh=shipments&&totalHours?shipments/totalHours:null;
@@ -952,7 +952,7 @@ function renderWork(){const c=metrics(currentBundle),d=c.detail,m=currentBundle.
   ['梱包','手動梱包',d.logHandPack,d.helpHandPack,d.ptHandPack,0,true],
   ['梱包','自動梱包機',d.logAutoPack,d.helpAutoPack,d.ptAutoPack,0,true],
   ['梱包','タイミー 梱包',0,0,0,c.timeePackHours,true],
-  ['その他','仕分け',0,0,d.ptSorting,0,false],
+  ['その他','仕分け',0,0,d.ptSorting,0,true],
   ['在庫','入庫',d.logReceiving,d.helpReceiving,d.ptStockMove,0,false],
   ['在庫','在庫移動',d.logStockMove,d.helpStockMove,0,0,false]
  ];
