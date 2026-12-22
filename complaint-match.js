@@ -58,7 +58,7 @@ async function showHistory(){
   let rows=[],offset=0;for(;;){const params=new URLSearchParams({select:'event_key,report_date,order_id,sku,department,status,slips,workers',month_ym:'eq.'+ym,order:'report_date.desc,event_key.asc',limit:'1000',offset:String(offset)});const part=await request('complaint_match_history?'+params);rows.push(...part);if(part.length<1000)break;offset+=part.length}
   const notes=new Map();
   for(let n=0;n<rows.length;n+=50){const keys=rows.slice(n,n+50).map(r=>r.event_key);const params=new URLSearchParams({select:'event_key,note',event_key:inFilter(keys),limit:'1000'});for(const x of await request('complaint_match_notes?'+params))notes.set(x.event_key,x.note)}
-  $('historyRows').innerHTML=rows.map(r=>'<tr><td>'+esc(r.report_date)+'<br>'+esc(r.order_id)+'</td><td>'+esc(r.sku)+'<br>'+esc(r.department)+'</td><td>'+esc(r.slips.join('、')||'—')+'</td><td>'+esc(r.workers.join('、')||'—')+'</td><td class="status">'+esc(r.status)+'</td><td><textarea class="history-note" maxlength="4000" rows="3" aria-label="補足 '+esc(r.order_id)+'">'+esc(notes.get(r.event_key)||'')+'</textarea><button type="button" class="save-note" data-key="'+esc(r.event_key)+'">保存</button><span class="note-status" role="status"></span></td></tr>').join('')||'<tr><td colspan="6">対象データはありません。</td></tr>';
+  $('historyRows').innerHTML=rows.map(r=>'<tr><td>'+esc(r.report_date)+'<br>'+esc(r.order_id||'受注ID未取得')+'</td><td>'+esc(r.sku)+'<br>'+esc(r.department)+'</td><td>'+esc(r.slips.join('、')||'—')+'</td><td>'+esc(r.workers.join('、')||'—')+'</td><td class="status">'+esc(r.status)+'</td><td><textarea class="history-note" maxlength="4000" rows="3" aria-label="補足 '+esc(r.order_id)+'">'+esc(notes.get(r.event_key)||'')+'</textarea><button type="button" class="save-note" data-key="'+esc(r.event_key)+'">保存</button><span class="note-status" role="status"></span></td></tr>').join('')||'<tr><td colspan="6">対象データはありません。</td></tr>';
   msg.textContent=rows.length+'件';
  }catch(e){msg.textContent='読み込めません：'+e.message}
 }
@@ -67,5 +67,40 @@ $('historyRows').addEventListener('click',async e=>{
  const cell=button.closest('td'),field=cell.querySelector('textarea'),status=cell.querySelector('.note-status'),note=field.value;button.disabled=true;status.textContent='保存中…';
  try{session=loadSession();if(!session?.user?.id)throw Error('ログインが必要です。');await request('complaint_match_notes?on_conflict=owner_id%2Cevent_key',{method:'POST',headers:{Prefer:'resolution=merge-duplicates,return=minimal'},body:JSON.stringify({owner_id:session.user.id,event_key:button.dataset.key,note,updated_at:new Date().toISOString()})});status.textContent=field.value===note?'保存しました':'保存後に変更されています。もう一度保存してください。'}catch(err){status.textContent='保存できません：'+err.message}finally{button.disabled=false}
 });
+
+let manualCandidates=[], manualSnapshot=null;
+function invalidateManual(){manualCandidates=[];manualSnapshot=null;$('manualSave').disabled=true;$('manualRows').innerHTML='';$('manualMessage').textContent=''}
+$('manualDate').addEventListener('input',invalidateManual);$('manualSlip').addEventListener('input',invalidateManual);
+$('manualSearch').onclick=async()=>{
+ const date=$('manualDate').value,slip=$('manualSlip').value.normalize('NFKC').trim(),msg=$('manualMessage');
+ invalidateManual();if(!date||!slip){msg.textContent='出荷日とWMS伝票番号を入力してください。';return}
+ $('manualSearch').disabled=true;msg.textContent='保存済みデータを照合しています…';
+ try{
+  const mapping=await queryByValues('complaint_order_slips','slip_no',[slip],'ship_date,ec_order_no,slip_no');
+  const exact=mapping.filter(x=>x.ship_date===date),others=mapping.filter(x=>x.ship_date!==date);
+  if(others.length){msg.textContent='この伝票は指定日と異なる出荷日にも登録されており、作業履歴を特定できません。出荷日と伝票番号を確認してください。';return}
+  const details=await queryByValues('complaint_wms_picking','slip_no',[slip],'id,work_date,slip_no,line_no,sku,worker_code,worker_name');
+  if(date!==$('manualDate').value||slip!==$('manualSlip').value.normalize('NFKC').trim())return;
+  const grouped=new Map();for(const x of details){const sku=String(x.sku||'').trim();if(!sku)continue;let item=grouped.get(sku);if(!item){item={sku,workers:new Set(),dates:new Set()};grouped.set(sku,item)}if(x.worker_name||x.worker_code)item.workers.add(x.worker_name||x.worker_code);if(x.work_date)item.dates.add(x.work_date)}
+  manualCandidates=[...grouped.values()].map(x=>({sku:x.sku,workers:[...x.workers].sort(),dates:[...x.dates].sort()}));manualSnapshot={date,slip};
+  $('manualRows').innerHTML=manualCandidates.map((x,i)=>'<tr><td><input type="checkbox" class="manual-choice" value="'+i+'" aria-label="'+esc(x.sku)+'を選択"></td><td>'+esc(x.sku)+'</td><td>'+esc(x.workers.join('、')||'不明')+'</td><td>'+esc(x.dates.join('、')||'不明')+'</td></tr>').join('')||'<tr><td colspan="4">ピッキング履歴が見つかりません。</td></tr>';
+  const numbers=[...new Set(exact.map(x=>x.ec_order_no).filter(Boolean))];
+  msg.textContent=(exact.length?'EC注文番号：'+(numbers.join('、')||'未登録'):'出荷日と伝票の対応データがなく、出荷日の確認はできません。')+'　商品 '+manualCandidates.length+'件。履歴の作業日が出荷日より前の場合もあります。';
+  $('manualSave').disabled=!manualCandidates.length;
+ }catch(e){msg.textContent='照合できません：'+e.message}finally{$('manualSearch').disabled=false}
+};
+$('manualSave').onclick=async()=>{
+ const msg=$('manualMessage'),btn=$('manualSave'),snapshot=manualSnapshot;
+ const selected=[...document.querySelectorAll('#manualRows .manual-choice:checked')].map(x=>manualCandidates[Number(x.value)]).filter(Boolean);
+ if(!snapshot||!selected.length){msg.textContent='ミスが見つかった商品を選択してください。';return}
+ btn.disabled=true;
+ try{
+  session=loadSession();if(!session?.user?.id)throw Error('ログインが必要です。');
+  const rows=[];for(const x of selected){const event_key=await hash('manual-inspection|'+crypto.randomUUID());rows.push({owner_id:session.user.id,event_key,report_date:snapshot.date,month_ym:ComplaintMatch.monthFor(snapshot.date),order_id:'',sku:x.sku,department:'物流部（出荷前検品）',reporter:'',status:x.workers.length?'検品時発見・作業者候補':'検品時発見・作業者不明',slips:[snapshot.slip],workers:x.workers,updated_at:new Date().toISOString()})}
+  await request('complaint_match_history',{method:'POST',headers:{Prefer:'return=minimal'},body:JSON.stringify(rows)});
+  manualCandidates=[];manualSnapshot=null;$('manualRows').innerHTML='';msg.textContent=rows.length+'件を履歴に保存しました。補足は月度別履歴に記入できます。';
+  $('historyMonth').value=ComplaintMatch.monthFor(snapshot.date);await showHistory();
+ }catch(e){manualSnapshot=null;msg.textContent='保存結果を確認できません：'+e.message+'。月度別履歴を確認してから、必要なら再度照合してください。'}
+};
 $('loadHistory').onclick=showHistory;
 const today=new Date(),month=new Date(today.getFullYear(),today.getMonth()+(today.getDate()>=21?1:0),1);$('historyMonth').value=month.getFullYear()+'-'+String(month.getMonth()+1).padStart(2,'0');
