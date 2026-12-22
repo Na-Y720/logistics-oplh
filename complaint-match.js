@@ -47,7 +47,7 @@ $('save').onclick=async()=>{
  const message=$('message');$('save').disabled=true;
  try{
   session=loadSession();if(!session?.user?.id)throw Error('ログインが必要です。物流コスト管理でログインしてください。');
-  const unique=new Map();for(const r of currentResults){const event_key=await hash(r.order_id+'|'+r.identity);unique.set(event_key,{owner_id:session.user.id,event_key,report_date:r.report_date,month_ym:r.month_ym,order_id:r.order_id,sku:r.sku,department:r.department,reporter:r.reporter,status:r.status,slips:r.slips,workers:r.workers,updated_at:new Date().toISOString()})}
+  const unique=new Map();for(const r of currentResults){const event_key=await hash(r.order_id+'|'+r.identity);unique.set(event_key,{owner_id:session.user.id,event_key,report_date:r.report_date,month_ym:r.month_ym,order_id:r.order_id,sku:r.sku,department:r.department,reporter:r.reporter,description:r.description||'',status:r.status,slips:r.slips,workers:r.workers,updated_at:new Date().toISOString()})}
   await request('complaint_match_history?on_conflict=owner_id%2Cevent_key',{method:'POST',headers:{Prefer:'resolution=merge-duplicates,return=minimal'},body:JSON.stringify([...unique.values()])});
   message.textContent='履歴を保存しました。'+unique.size+'件';await showHistory()
  }catch(e){message.textContent='保存できません：'+e.message}finally{$('save').disabled=!currentResults.length}
@@ -55,10 +55,10 @@ $('save').onclick=async()=>{
 async function showHistory(){
  const ym=$('historyMonth').value,msg=$('historyMessage');if(!ym){msg.textContent='月度を選択してください。';return}
  msg.textContent='読み込み中…';try{
-  let rows=[],offset=0;for(;;){const params=new URLSearchParams({select:'event_key,report_date,order_id,sku,department,status,slips,workers',month_ym:'eq.'+ym,order:'report_date.desc,event_key.asc',limit:'1000',offset:String(offset)});const part=await request('complaint_match_history?'+params);rows.push(...part);if(part.length<1000)break;offset+=part.length}
+  let rows=[],offset=0;for(;;){const params=new URLSearchParams({select:'event_key,report_date,order_id,sku,department,description,status,slips,workers',month_ym:'eq.'+ym,order:'report_date.desc,event_key.asc',limit:'1000',offset:String(offset)});const part=await request('complaint_match_history?'+params);rows.push(...part);if(part.length<1000)break;offset+=part.length}
   const notes=new Map();
   for(let n=0;n<rows.length;n+=50){const keys=rows.slice(n,n+50).map(r=>r.event_key);const params=new URLSearchParams({select:'event_key,note',event_key:inFilter(keys),limit:'1000'});for(const x of await request('complaint_match_notes?'+params))notes.set(x.event_key,x.note)}
-  $('historyRows').innerHTML=rows.map(r=>'<tr><td>'+esc(r.report_date)+'<br>'+esc(r.order_id||'受注ID未取得')+'</td><td>'+esc(r.sku)+'<br>'+esc(r.department)+'</td><td>'+esc(r.slips.join('、')||'—')+'</td><td>'+esc(r.workers.join('、')||'—')+'</td><td class="status">'+esc(r.status)+'</td><td><textarea class="history-note" maxlength="4000" rows="3" aria-label="補足 '+esc(r.order_id)+'">'+esc(notes.get(r.event_key)||'')+'</textarea><button type="button" class="save-note" data-key="'+esc(r.event_key)+'">保存</button><span class="note-status" role="status"></span></td></tr>').join('')||'<tr><td colspan="6">対象データはありません。</td></tr>';
+  $('historyRows').innerHTML=rows.map(r=>'<tr><td>'+esc(r.report_date)+'<br>'+esc(r.order_id||'受注ID未取得')+'</td><td>'+esc(r.sku)+'<br>'+esc(r.department)+'</td><td>'+esc(r.slips.join('、')||'—')+'</td><td>'+esc(r.workers.join('、')||'—')+'</td><td class="status">'+esc(r.status)+'</td><td class="history-description">'+esc(r.description||'未保存')+'</td><td><textarea class="history-note" maxlength="4000" rows="3" aria-label="補足 '+esc(r.order_id)+'">'+esc(notes.get(r.event_key)||'')+'</textarea><button type="button" class="save-note" data-key="'+esc(r.event_key)+'">保存</button><span class="note-status" role="status"></span></td></tr>').join('')||'<tr><td colspan="7">対象データはありません。</td></tr>';
   msg.textContent=rows.length+'件';
  }catch(e){msg.textContent='読み込めません：'+e.message}
 }
@@ -90,15 +90,16 @@ $('manualSearch').onclick=async()=>{
  }catch(e){msg.textContent='照合できません：'+e.message}finally{$('manualSearch').disabled=false}
 };
 $('manualSave').onclick=async()=>{
- const msg=$('manualMessage'),btn=$('manualSave'),snapshot=manualSnapshot;
+ const msg=$('manualMessage'),btn=$('manualSave'),snapshot=manualSnapshot,description=$('manualDescription').value.trim();
  const selected=[...document.querySelectorAll('#manualRows .manual-choice:checked')].map(x=>manualCandidates[Number(x.value)]).filter(Boolean);
  if(!snapshot||!selected.length){msg.textContent='ミスが見つかった商品を選択してください。';return}
+ if(!description){msg.textContent='検品で見つかったミスの内容を入力してください。';return}
  btn.disabled=true;
  try{
   session=loadSession();if(!session?.user?.id)throw Error('ログインが必要です。');
-  const rows=[];for(const x of selected){const event_key=await hash('manual-inspection|'+crypto.randomUUID());rows.push({owner_id:session.user.id,event_key,report_date:snapshot.date,month_ym:ComplaintMatch.monthFor(snapshot.date),order_id:'',sku:x.sku,department:'物流部（出荷前検品）',reporter:'',status:x.workers.length?'検品時発見・作業者候補':'検品時発見・作業者不明',slips:[snapshot.slip],workers:x.workers,updated_at:new Date().toISOString()})}
+  const rows=[];for(const x of selected){const event_key=await hash('manual-inspection|'+crypto.randomUUID());rows.push({owner_id:session.user.id,event_key,report_date:snapshot.date,month_ym:ComplaintMatch.monthFor(snapshot.date),order_id:'',sku:x.sku,department:'物流部（出荷前検品）',reporter:'',description,status:x.workers.length?'検品時発見・作業者候補':'検品時発見・作業者不明',slips:[snapshot.slip],workers:x.workers,updated_at:new Date().toISOString()})}
   await request('complaint_match_history',{method:'POST',headers:{Prefer:'return=minimal'},body:JSON.stringify(rows)});
-  manualCandidates=[];manualSnapshot=null;$('manualRows').innerHTML='';msg.textContent=rows.length+'件を履歴に保存しました。補足は月度別履歴に記入できます。';
+  manualCandidates=[];manualSnapshot=null;$('manualRows').innerHTML='';$('manualDescription').value='';msg.textContent=rows.length+'件を履歴に保存しました。補足は月度別履歴に記入できます。';
   $('historyMonth').value=ComplaintMatch.monthFor(snapshot.date);await showHistory();
  }catch(e){manualSnapshot=null;msg.textContent='保存結果を確認できません：'+e.message+'。月度別履歴を確認してから、必要なら再度照合してください。'}
 };

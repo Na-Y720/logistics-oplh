@@ -1,0 +1,1 @@
+alter table public.complaint_match_history add column if not exists description text not null default '';
